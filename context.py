@@ -69,7 +69,7 @@ CELL_FRESH_MIN = 60   # a location fingerprint describes the next hour
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS context_events (
     id              INTEGER PRIMARY KEY,
-    at_utc          TEXT NOT NULL,   -- when ntfy received it (ISO 8601 UTC)
+    at_utc          TEXT NOT NULL,   -- when ntfy received it, capped at this PC's clock (UTC)
     kind            TEXT NOT NULL,   -- arrive, leave, start, stop, cell, unknown
     value           TEXT,            -- place label, activity, or location fingerprint
     familiarity     TEXT,            -- cell only: new / occasional / familiar
