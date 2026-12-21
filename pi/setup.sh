@@ -24,10 +24,16 @@ sudo apt-get install -y -qq python3-venv
 echo "== Phone notification topic"
 if ! grep -q '^NTFY_TOPIC=' .env; then
   # Random name: anyone who knows a ntfy topic name can read it, so make it unguessable.
-  TOPIC="adaptive-music-$(tr -dc 'a-z0-9' < /dev/urandom | head -c 20)"
+  TOPIC="adaptive-music-$(python3 -c 'import secrets; print(secrets.token_hex(10))')"
   printf '\nNTFY_TOPIC=%s\n' "$TOPIC" >> .env
 fi
-TOPIC="$(grep '^NTFY_TOPIC=' .env | cut -d= -f2)"
+TOPIC="$(grep '^NTFY_TOPIC=' .env | cut -d= -f2 | tr -d '\r')"
+
+echo "== Heart rate token"
+if ! grep -q '^HEALTH_TOKEN=' .env; then
+  printf '\nHEALTH_TOKEN=%s\n' "$(python3 -c 'import secrets; print(secrets.token_hex(12))')" >> .env
+fi
+HEALTH_TOKEN="$(grep '^HEALTH_TOKEN=' .env | cut -d= -f2 | tr -d '\r')"
 
 echo "== Background services"
 make_service() {  # name, script, description
@@ -48,22 +54,28 @@ RestartSec=30
 WantedBy=multi-user.target
 UNIT
 }
+SERVICES="adaptive-music-logger adaptive-music-checkin adaptive-music-heart adaptive-music-context"
 make_service adaptive-music-logger logger.py "Adaptive Music: Spotify logger"
 make_service adaptive-music-checkin phone_checkin.py "Adaptive Music: phone check-ins"
+make_service adaptive-music-heart "heart_import.py --watch" "Adaptive Music: heart rate receiver"
+make_service adaptive-music-context "context.py --watch" "Adaptive Music: place and activity"
 sudo systemctl daemon-reload
-sudo systemctl enable -q adaptive-music-logger adaptive-music-checkin
-sudo systemctl restart adaptive-music-logger adaptive-music-checkin
+sudo systemctl enable -q $SERVICES
+sudo systemctl restart $SERVICES
 
 sleep 8
 echo
-systemctl --no-pager --lines=0 status adaptive-music-logger adaptive-music-checkin | grep -E 'service -|Active:'
+for s in $SERVICES; do echo "$s: $(systemctl is-active "$s" || true)"; done
 echo
 echo "Pi time zone: $(timedatectl show -p Timezone --value)  (check-ins use it for 09:00-23:00)"
 echo "  wrong? sudo timedatectl set-timezone Europe/Amsterdam   (your zone), then run this again"
 echo
-echo "In the ntfy iPhone app, subscribe to this topic:"
-echo
+echo "ntfy topic (same as before if you came from the laptop, then nothing to do):"
 echo "    $TOPIC"
 echo
-echo "Then test:  .venv/bin/python phone_checkin.py --test"
-echo "Logs:       tail -f data/logger.log data/phone_checkin.log"
+echo "In Health Auto Export, replace the URL in every automation with:"
+echo "    http://$(hostname).local:8771/health?token=$HEALTH_TOKEN"
+echo "  (this name keeps working if the Pi's IP address changes)"
+echo
+echo "Test:  cd ~/adaptive-music && .venv/bin/python phone_checkin.py --now"
+echo "Logs:  tail -f ~/adaptive-music/data/*.log"
