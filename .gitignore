@@ -221,3 +221,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Adaptive Music: local data (listening logs, later sensor data)
+data/

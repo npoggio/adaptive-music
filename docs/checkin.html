@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Check-in</title>
+<style>
+  :root { --bg:#f6f6f4; --card:#fff; --ink:#1d1d1f; --muted:#6e6e73; --line:#dcdcde;
+          --pick:#2b6cb0; --pick-ink:#fff; --ok:#2f855a; --bad:#c53030; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#111113; --card:#1c1c1f; --ink:#f2f2f5; --muted:#9a9aa1; --line:#333338;
+            --pick:#5b9bd5; --pick-ink:#0b0b0c; }
+  }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; background:var(--bg); color:var(--ink);
+         font:16px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+         padding:max(16px, env(safe-area-inset-top)) 16px 120px; }
+  h1 { font-size:22px; margin:4px 0 2px; }
+  #song { color:var(--muted); margin:0 0 18px; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted);
+       margin:18px 0 8px; font-weight:600; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); gap:8px; }
+  .scale { display:grid; grid-template-columns:repeat(5, 1fr); gap:6px; }
+  .ends { display:flex; justify-content:space-between; color:var(--muted); font-size:13px; margin-top:4px; }
+  button.opt { min-height:48px; border:1px solid var(--line); background:var(--card); color:var(--ink);
+               border-radius:12px; font:inherit; padding:8px; transition:transform .08s; }
+  button.opt:active { transform:scale(.96); }
+  button.opt[aria-pressed="true"] { background:var(--pick); color:var(--pick-ink); border-color:var(--pick); font-weight:600; }
+  input { width:100%; min-height:48px; border:1px solid var(--line); border-radius:12px;
+          background:var(--card); color:var(--ink); font:inherit; padding:10px 12px; }
+  .bar { position:fixed; left:0; right:0; bottom:0; display:flex; gap:10px;
+         padding:12px 16px max(12px, env(safe-area-inset-bottom)); background:var(--bg);
+         border-top:1px solid var(--line); }
+  .bar button { flex:1; min-height:52px; border-radius:14px; font:inherit; font-weight:600; border:0; }
+  #save { background:var(--pick); color:var(--pick-ink); flex:2; }
+  #save:disabled { opacity:.4; }
+  #skip { background:var(--card); color:var(--ink); border:1px solid var(--line); }
+  #done { display:none; text-align:center; padding-top:30vh; }
+  #done .big { font-size:56px; }
+  #status { color:var(--muted); margin-top:8px; }
+  .err { color:var(--bad); }
+</style>
+</head>
+<body>
+<main id="form">
+  <h1>How does this music make you feel?</h1>
+  <p id="song">…</p>
+
+  <h2>Feeling <span style="text-transform:none;letter-spacing:0">(pick one)</span></h2>
+  <div class="grid" id="emotions"></div>
+
+  <h2>Mood</h2>
+  <div class="scale" id="valence"></div>
+  <div class="ends"><span>negative</span><span>positive</span></div>
+
+  <h2>Energy</h2>
+  <div class="scale" id="arousal"></div>
+  <div class="ends"><span>calm</span><span>wired</span></div>
+
+  <h2>A word or two (optional)</h2>
+  <input id="words" autocomplete="off" autocapitalize="none" enterkeyhint="done">
+</main>
+
+<section id="done">
+  <div class="big" id="doneIcon">✓</div>
+  <h1 id="doneTitle">Saved</h1>
+  <p id="status"></p>
+</section>
+
+<div class="bar" id="bar">
+  <button id="skip" type="button">Not now</button>
+  <button id="save" type="button" disabled>Save</button>
+</div>
+
+<script>
+// Everything comes from the link in the notification:
+//   #t=<ntfy topic>&c=<check-in id>&s=<song text>&n=<ntfy server>
+// Answers go to <topic>-reply on ntfy; the laptop confirms on <topic>-ack.
+const p = new URLSearchParams(location.hash.slice(1));
+const topic = p.get("t"), cid = Number(p.get("c")), song = p.get("s") || "";
+const server = (p.get("n") || "https://ntfy.sh").replace(/\/$/, "");
+
+// GEMS feelings, in the order of their three higher-order factors:
+// Sublimity, Vitality, Unease.
+const GEMS = ["wonder", "transcendence", "tenderness", "nostalgia", "peacefulness",
+              "power", "joyful activation", "tension", "sadness"];
+const answer = { emotion: null, valence: null, arousal: null };
+
+document.getElementById("song").textContent = song || "the music right now";
+
+function group(containerId, key, values, label) {
+  const box = document.getElementById(containerId);
+  const buttons = values.map(v => {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "opt"; b.textContent = label(v);
+    b.setAttribute("aria-pressed", "false");
+    b.addEventListener("click", () => {
+      answer[key] = answer[key] === v ? null : v;          // tap again to clear
+      buttons.forEach((x, i) => x.setAttribute("aria-pressed", String(values[i] === answer[key])));
+      if (navigator.vibrate) navigator.vibrate(10);
+      update();
+    });
+    box.appendChild(b);
+    return b;
+  });
+}
+group("emotions", "emotion", GEMS, v => v);
+group("valence", "valence", [-2, -1, 0, 1, 2], v => (v > 0 ? "+" : "") + v);
+group("arousal", "arousal", [-2, -1, 0, 1, 2], v => (v > 0 ? "+" : "") + v);
+
+const words = document.getElementById("words");
+const save = document.getElementById("save");
+function update() {
+  save.disabled = !(answer.emotion || answer.valence !== null || answer.arousal !== null || words.value.trim());
+}
+words.addEventListener("input", update);
+
+function showDone(icon, title, status, isError) {
+  document.getElementById("form").style.display = "none";
+  document.getElementById("bar").style.display = "none";
+  document.getElementById("done").style.display = "block";
+  document.getElementById("doneIcon").textContent = icon;
+  document.getElementById("doneTitle").textContent = title;
+  const s = document.getElementById("status");
+  s.textContent = status; s.className = isError ? "err" : "";
+}
+
+async function waitForAck(since) {
+  // Poll the ack topic for up to ~20s for the laptop's "saved" message.
+  for (let i = 0; i < 10; i++) {
+    await new Promise(r => setTimeout(r, 2000));
+    try {
+      const r = await fetch(`${server}/${topic}-ack/json?poll=1&since=${since}`);
+      const lines = (await r.text()).trim().split("\n").filter(Boolean).map(l => JSON.parse(l));
+      if (lines.some(m => m.event === "message" && m.message === `saved ${cid}`)) return true;
+    } catch (e) { /* keep trying */ }
+  }
+  return false;
+}
+
+async function send(outcome) {
+  if (!topic || !cid) { showDone("!", "Broken link", "Open this page from a check-in notification.", true); return; }
+  save.disabled = true; save.textContent = "Sending…";
+  const body = JSON.stringify({ cid, outcome, ...answer, words: words.value.trim() || null });
+  const since = Math.floor(Date.now() / 1000) - 1;
+  try {
+    const r = await fetch(`${server}/${topic}-reply`, { method: "POST", body });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+  } catch (e) {
+    save.textContent = "Save"; update();
+    alertBox("Couldn't send (" + e.message + "). Check your connection and try again.");
+    return;
+  }
+  if (outcome === "dismissed") { showDone("👋", "Skipped", "No problem."); return; }
+  showDone("✓", "Sent", "Waiting for your laptop to confirm…");
+  const ok = await waitForAck(since);
+  document.getElementById("status").textContent = ok
+    ? "Saved on your laptop. You can close this."
+    : "Your laptop didn't answer (asleep or off?). Your answer is kept for 12 hours and saved when it's back.";
+  if (ok) document.getElementById("doneTitle").textContent = "Saved";
+}
+
+function alertBox(text) {
+  let el = document.getElementById("sendError");
+  if (!el) {
+    el = document.createElement("p"); el.id = "sendError"; el.className = "err";
+    document.getElementById("form").appendChild(el);
+  }
+  el.textContent = text;
+}
+
+save.addEventListener("click", () => send("answered"));
+document.getElementById("skip").addEventListener("click", () => send("dismissed"));
+words.addEventListener("keydown", e => { if (e.key === "Enter" && !save.disabled) send("answered"); });
+</script>
+</body>
+</html>

@@ -1,0 +1,2 @@
+spotipy>=2.25
+python-dotenv>=1.0
