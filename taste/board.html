@@ -1,0 +1,731 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Music taste board</title>
+<style>
+  :root {
+    color-scheme: light;
+    --page: #f4f3f0; --surface-1: #ffffff; --border: #e4e3de;
+    --text-primary: #191919; --text-secondary: #666666; --grid: #ececec;
+    --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600;
+    --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --other: #b4b4b4;
+    --q0: #eef0f3; --q1: #cce3fd; --q2: #9dc8f7; --q3: #6aabf1; --q4: #338ced; --q5: #2370cd; --q6: #0f4a96;
+    --banner: #fff4e0; --banner-border: #f2c26b; --glow: source-over;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --page: #0d0d0f; --surface-1: #17171a; --border: #2a2a2e;
+      --text-primary: #efefef; --text-secondary: #9c9c9c; --grid: #26262a;
+      --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05;
+      --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --other: #55555b;
+      --q0: #1e1f24; --q1: #0e3d7e; --q2: #1757ac; --q3: #2370cd; --q4: #338ced; --q5: #6aabf1; --q6: #b6d5f8;
+      --banner: #2b2414; --banner-border: #7a5a1a; --glow: lighter;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--text-primary);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { padding: 22px 24px 10px; display: flex; flex-wrap: wrap; gap: 12px 28px; align-items: center; }
+  h1 { font-size: 24px; margin: 0; font-weight: 680; letter-spacing: -0.01em; }
+  h2 { font-size: 15px; margin: 0 0 2px; font-weight: 620; }
+  .sub { color: var(--text-secondary); font-size: 13px; }
+  main { padding: 0 24px 40px; display: grid; gap: 16px; grid-template-columns: repeat(12, 1fr); }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; min-width: 0; }
+  .span12 { grid-column: span 12; } .span7 { grid-column: span 7; } .span5 { grid-column: span 5; }
+  .span6 { grid-column: span 6; } .kpis { grid-column: span 12; display: grid; gap: 16px; grid-template-columns: repeat(5, 1fr); }
+  @media (max-width: 1050px) { .span7, .span5, .span6 { grid-column: span 12; } .kpis { grid-template-columns: repeat(2, 1fr); } }
+  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  .seg button { border: 0; background: var(--surface-1); color: var(--text-primary); padding: 6px 12px; cursor: pointer; font: inherit; }
+  .seg button + button { border-left: 1px solid var(--border); }
+  .seg button[aria-pressed="true"] { background: var(--text-primary); color: var(--surface-1); }
+  .banner { grid-column: span 12; background: var(--banner); border: 1px solid var(--banner-border); border-radius: 12px; padding: 12px 16px; }
+  .kpi .label { color: var(--text-secondary); font-size: 13px; }
+  .kpi .value { font-size: 28px; font-weight: 660; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .kpi .value.small { font-size: 17px; line-height: 1.3; margin-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .kpi .note { color: var(--text-secondary); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cardhead { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 10px 0 6px; font-size: 12px; }
+  .legend button { font: inherit; color: var(--text-primary); background: none; border: 1px solid transparent;
+                   border-radius: 6px; padding: 2px 6px; cursor: pointer; }
+  .legend button:hover { border-color: var(--border); }
+  .legend button[aria-pressed="true"] { border-color: var(--text-secondary); }
+  .legend button.dim { opacity: 0.4; }
+  .legend button::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 3px;
+                           background: var(--c); margin-right: 6px; vertical-align: -1px; }
+  svg { display: block; width: 100%; overflow: visible; }
+  svg text { fill: var(--text-secondary); font-size: 11px; }
+  .axis { stroke: var(--grid); stroke-width: 1; }
+  #spiralWrap { position: relative; max-width: 620px; margin: 0 auto; }
+  #spiral { width: 100%; aspect-ratio: 1; display: block; }
+  .sigs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-top: 14px; }
+  .sig { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; min-width: 0; }
+  .sig .when { color: var(--text-secondary); font-size: 12px; }
+  .sig .who { font-weight: 620; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sig .why { color: var(--text-secondary); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+  th { text-align: left; color: var(--text-secondary); font-weight: 500; padding: 4px 6px; border-bottom: 1px solid var(--border); }
+  td { padding: 5px 6px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+  td.name { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+  td.num, th.num { text-align: right; }
+  .bar { height: 6px; border-radius: 3px; background: var(--s1); }
+  .empty { color: var(--text-secondary); padding: 30px 0; text-align: center; }
+  #tip { position: fixed; pointer-events: none; z-index: 10; background: var(--surface-1); color: var(--text-primary);
+         border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 12px;
+         box-shadow: 0 4px 18px rgba(0,0,0,.18); max-width: 300px; display: none; }
+  #tip b { font-weight: 620; }
+  #tip .row { display: flex; gap: 8px; justify-content: space-between; }
+  #tip .sw { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; }
+  .hint { color: var(--text-secondary); font-size: 12px; margin-top: 6px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Your music taste</h1>
+    <div class="sub" id="subtitle">Loading…</div>
+  </div>
+  <div class="seg" id="range" role="group" aria-label="Time range">
+    <button data-days="30">30 days</button><button data-days="90">90 days</button>
+    <button data-days="365">1 year</button><button data-days="0">All time</button>
+  </div>
+</header>
+
+<main>
+  <div class="banner" id="banner" hidden></div>
+
+  <div class="kpis">
+    <div class="card kpi"><div class="label">Listening time</div><div class="value" id="kTime">–</div><div class="note" id="kTimeN"></div></div>
+    <div class="card kpi"><div class="label">Songs played</div><div class="value" id="kPlays">–</div><div class="note" id="kPlaysN"></div></div>
+    <div class="card kpi"><div class="label">Artists</div><div class="value" id="kArtists">–</div><div class="note" id="kArtistsN"></div></div>
+    <div class="card kpi"><div class="label">Skipped</div><div class="value" id="kSkip">–</div><div class="note">of songs you started</div></div>
+    <div class="card kpi"><div class="label">On repeat lately</div><div class="value small" id="kRepeat">–</div><div class="note" id="kRepeatN"></div></div>
+  </div>
+
+  <section class="card span7">
+    <h2>Listening clock</h2>
+    <div class="sub">Each ring is one day, newest on the outside. Midnight is at the top, noon at the bottom. Colour is the artist.</div>
+    <div class="legend" id="legend"></div>
+    <div id="spiralWrap"><canvas id="spiral" aria-label="Spiral of every play by day and time of day"></canvas></div>
+  </section>
+
+  <section class="card span5">
+    <h2>Your day, hour by hour</h2>
+    <div class="sub">Share of listening time per artist at each hour.</div>
+    <div id="dayshape"></div>
+    <div class="sigs" id="sigs"></div>
+  </section>
+
+  <section class="card span12">
+    <div class="cardhead">
+      <div><h2>Taste river</h2><div class="sub" id="riverSub">How your listening time flows between artists over time.</div></div>
+    </div>
+    <div id="river"></div>
+  </section>
+
+  <section class="card span7">
+    <h2>Obsessions</h2>
+    <div class="sub">Your most intense songs: when they took over and how fast they faded. Plays per <span id="obsUnit">week</span>.</div>
+    <div id="ridges"></div>
+  </section>
+
+  <section class="card span5">
+    <div class="cardhead">
+      <div><h2>Weekly rhythm</h2><div class="sub" id="heatSub"></div></div>
+      <div class="seg" id="heatMode"><button data-m="time" aria-pressed="true">Listening</button><button data-m="skip">Skips</button></div>
+    </div>
+    <div id="heat"></div>
+  </section>
+
+  <section class="card span5">
+    <h2>Mood clock</h2>
+    <div class="sub">Your check-ins by time of day. Further out means more energy. A ring marks a song with a memory.</div>
+    <div class="legend" id="moodLegend"></div>
+    <div id="moods"></div>
+  </section>
+
+  <section class="card span7">
+    <h2>Exploring vs. comfort</h2>
+    <div class="sub">Share of listening time on songs you were hearing for the first time.</div>
+    <div id="discovery"></div>
+    <h2 style="margin-top:18px">Top artists</h2>
+    <div id="table"></div>
+  </section>
+</main>
+<div id="tip"></div>
+
+<script>
+"use strict";
+const SLOTS = 7;                         // top artists get a colour, the rest is "Other"
+const DAY = 86400;
+const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const GEMS_FACTOR = { wonder: 0, transcendence: 0, tenderness: 0, nostalgia: 0, peacefulness: 0,
+                      power: 1, "joyful activation": 1, tension: 2, sadness: 2 };
+const FACTORS = ["Sublime", "Vital", "Uneasy"];
+const PERIODS = [["Morning", 5, 11], ["Afternoon", 11, 17], ["Evening", 17, 22], ["Night", 22, 5]];
+
+let D = null;                            // payload from /api/data
+const S = { days: 90, spot: null, heat: "time" };
+const tip = document.getElementById("tip");
+
+// ---------------------------------------------------------------- helpers
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const slotColor = s => s < SLOTS ? css(`--s${s + 1}`) : css("--other");
+const esc = t => String(t ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const fmtH = s => s >= 36000 ? `${Math.round(s / 3600)} h` : s >= 3600 ? `${(s / 3600).toFixed(1)} h` : `${Math.round(s / 60)} min`;
+const fmtN = n => n.toLocaleString();
+const pct = x => `${Math.round(x * 100)}%`;
+const dateStr = (t, opts = { month: "short", day: "numeric", year: "numeric" }) => new Date(t * 1000).toLocaleDateString(undefined, opts);
+const timeStr = t => new Date(t * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+const localDayStart = t => { const d = new Date(t * 1000); d.setHours(0, 0, 0, 0); return d.getTime() / 1000; };
+const hourOf = t => { const d = new Date(t * 1000); return d.getHours() + d.getMinutes() / 60; };
+const weekdayOf = t => (new Date(t * 1000).getDay() + 6) % 7;
+
+function showTip(html, ev) {
+  tip.innerHTML = html; tip.style.display = "block";
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  let x = ev.clientX + 14, y = ev.clientY + 14;
+  if (x + w > innerWidth - 8) x = ev.clientX - w - 14;
+  if (y + h > innerHeight - 8) y = ev.clientY - h - 14;
+  tip.style.left = x + "px"; tip.style.top = y + "px";
+}
+const hideTip = () => { tip.style.display = "none"; };
+const sw = c => `<span class="sw" style="background:${c}"></span>`;
+
+// Smooth line through points without overshooting (monotone cubic, Fritsch-Carlson),
+// so stacked layers never cross and nothing dips below zero.
+function smooth(pts, move = true) {
+  if (!pts.length) return "";
+  const n = pts.length, f = v => v.toFixed(1);
+  let d = (move ? "M" : "L") + f(pts[0][0]) + "," + f(pts[0][1]);
+  if (n === 1) return d;
+  const dx = [], sl = [];
+  for (let i = 0; i < n - 1; i++) { dx.push(pts[i + 1][0] - pts[i][0]); sl.push((pts[i + 1][1] - pts[i][1]) / (dx[i] || 1e-9)); }
+  const m = pts.map((_, i) => i === 0 ? sl[0] : i === n - 1 ? sl[n - 2] : sl[i - 1] * sl[i] <= 0 ? 0 : (sl[i - 1] + sl[i]) / 2);
+  for (let i = 0; i < n - 1; i++) {
+    if (sl[i] === 0) { m[i] = 0; m[i + 1] = 0; continue; }
+    const a = m[i] / sl[i], b = m[i + 1] / sl[i], h = a * a + b * b;
+    if (h > 9) { const t = 3 / Math.sqrt(h); m[i] = t * a * sl[i]; m[i + 1] = t * b * sl[i]; }
+  }
+  for (let i = 0; i < n - 1; i++) {
+    const [x0, y0] = pts[i], [x1, y1] = pts[i + 1], h = dx[i] / 3;
+    d += `C${f(x0 + h)},${f(y0 + m[i] * h)} ${f(x1 - h)},${f(y1 - m[i + 1] * h)} ${f(x1)},${f(y1)}`;
+  }
+  return d;
+}
+const area = (top, bottom) => smooth(top) + smooth(bottom.slice().reverse(), false) + "Z";
+
+// Time bins for "over time" charts: day, week or month depending on the span.
+function binner(t0, t1) {
+  const span = (t1 - t0) / DAY;
+  const unit = span <= 45 ? "day" : span <= 420 ? "week" : "month";
+  const start = t => {
+    const d = new Date(t * 1000); d.setHours(0, 0, 0, 0);
+    if (unit === "week") d.setDate(d.getDate() - (d.getDay() + 6) % 7);
+    if (unit === "month") d.setDate(1);
+    return d.getTime() / 1000;
+  };
+  const edges = [];
+  for (let e = start(t0); e <= t1;) {
+    edges.push(e);
+    const d = new Date(e * 1000);
+    if (unit === "day") d.setDate(d.getDate() + 1); else if (unit === "week") d.setDate(d.getDate() + 7); else d.setMonth(d.getMonth() + 1);
+    e = d.getTime() / 1000;
+  }
+  const index = t => { let lo = 0, hi = edges.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (edges[m] <= t) lo = m; else hi = m - 1; } return lo; };
+  const label = e => unit === "month" ? dateStr(e, { month: "short", year: "numeric" }) : unit === "week" ? `week of ${dateStr(e)}` : dateStr(e, { weekday: "short", month: "short", day: "numeric" });
+  return { unit, edges, index, label };
+}
+
+// ---------------------------------------------------------------- data prep
+// Play = [start_epoch_s, seconds, track, flags]; flags 1 = skipped.
+let homeSlot = [];     // artist index -> colour slot by all-time rank
+let artistSlot = [];   // artist index -> colour slot in the selected range
+let firstHeard = [];   // track index -> first play time ever
+
+function prepare() {
+  const secs = new Float64Array(D.artists.length);
+  firstHeard = new Array(D.tracks.length).fill(Infinity);
+  for (const p of D.plays) {
+    secs[D.tracks[p[2]][1]] += p[1];
+    if (p[0] < firstHeard[p[2]]) firstHeard[p[2]] = p[0];
+  }
+  const order = [...secs.keys()].sort((a, b) => secs[b] - secs[a]);
+  homeSlot = new Array(D.artists.length).fill(SLOTS);
+  order.slice(0, SLOTS).forEach((a, i) => { homeSlot[a] = i; });
+}
+
+// Colours for the selected range: its top artists get a colour. An artist keeps its
+// all-time colour whenever it can, so colours stay put as much as possible.
+function assignSlots(plays) {
+  const secs = new Map();
+  for (const p of plays) if (listened(p)) { const a = D.tracks[p[2]][1]; secs.set(a, (secs.get(a) || 0) + p[1]); }
+  const top = [...secs].sort((a, b) => b[1] - a[1]).slice(0, SLOTS).map(r => r[0]);
+  artistSlot = new Array(D.artists.length).fill(SLOTS);
+  const free = new Set([...Array(SLOTS).keys()]);
+  for (const a of top) if (homeSlot[a] < SLOTS) { artistSlot[a] = homeSlot[a]; free.delete(homeSlot[a]); }
+  for (const a of top) if (artistSlot[a] === SLOTS) { const s = [...free][0]; artistSlot[a] = s; free.delete(s); }
+  S.topArtists = [];
+  artistSlot.forEach((s, a) => { if (s < SLOTS) S.topArtists[s] = a; });
+}
+
+function inRange() {
+  const last = D.plays.length ? D.plays[D.plays.length - 1][0] : Date.now() / 1000;
+  const end = D.demo ? last : Math.max(last, Date.now() / 1000);
+  const start = S.days ? end - S.days * DAY : (D.plays[0]?.[0] ?? end);
+  return { start, end, plays: D.plays.filter(p => p[0] >= start && p[0] <= end),
+           moods: D.checkins.filter(c => c[0] >= start && c[0] <= end) };
+}
+const listened = p => p[1] >= D.min_play_s;
+const slotOf = p => artistSlot[D.tracks[p[2]][1]];
+
+// ---------------------------------------------------------------- render
+function render() {
+  const R = inRange();
+  assignSlots(R.plays);
+  document.getElementById("subtitle").textContent = R.plays.length
+    ? `${dateStr(R.plays[0][0])} to ${dateStr(R.plays[R.plays.length - 1][0])} · ${fmtN(R.plays.length)} plays`
+    : "No plays in this range yet";
+  renderKpis(R); renderLegend(); renderSpiral(R); renderDayShape(R); renderRiver(R);
+  renderRidges(R); renderHeat(R); renderMoods(R); renderDiscovery(R); renderTable(R);
+}
+
+function renderKpis(R) {
+  const L = R.plays.filter(listened);
+  const secs = L.reduce((s, p) => s + p[1], 0);
+  const days = Math.max(1, (R.end - R.start) / DAY);
+  const artists = new Set(L.map(p => D.tracks[p[2]][1]));
+  const newArtists = [...artists].filter(a => !D.plays.some(p => p[0] < R.start && D.tracks[p[2]][1] === a)).length;
+  document.getElementById("kTime").textContent = fmtH(secs);
+  document.getElementById("kTimeN").textContent = `${fmtH(secs / days)} a day on average`;
+  document.getElementById("kPlays").textContent = fmtN(L.length);
+  document.getElementById("kPlaysN").textContent = `${fmtN(new Set(L.map(p => p[2])).size)} different songs`;
+  document.getElementById("kArtists").textContent = fmtN(artists.size);
+  document.getElementById("kArtistsN").textContent = S.days ? `${newArtists} new to you in this range` : "all time";
+  const skipped = R.plays.filter(p => p[3] & 1).length;
+  document.getElementById("kSkip").textContent = R.plays.length ? pct(skipped / R.plays.length) : "–";
+  const recent = D.plays.filter(p => p[0] >= R.end - 14 * DAY && listened(p));
+  const counts = new Map(); recent.forEach(p => counts.set(p[2], (counts.get(p[2]) || 0) + 1));
+  const top = [...counts].sort((a, b) => b[1] - a[1])[0];
+  document.getElementById("kRepeat").textContent = top ? D.tracks[top[0]][0] : "–";
+  document.getElementById("kRepeatN").textContent = top ? `${D.artists[D.tracks[top[0]][1]]} · ${top[1]} plays in 2 weeks` : "";
+}
+
+function renderLegend() {
+  const el = document.getElementById("legend");
+  const items = S.topArtists.map((a, i) => [i, a]).filter(r => r[1] !== undefined).map(([i, a]) => [i, D.artists[a]]).concat([[SLOTS, "Other artists"]]);
+  el.innerHTML = items.map(([s, name]) =>
+    `<button data-s="${s}" style="--c:${slotColor(s)}" aria-pressed="${S.spot === s}" class="${S.spot !== null && S.spot !== s ? "dim" : ""}">${esc(name)}</button>`).join("")
+    + `<span class="hint" style="margin:3px 0 0 4px">Click an artist to spotlight it</span>`;
+  el.querySelectorAll("button").forEach(b => b.onclick = () => {
+    const s = +b.dataset.s; S.spot = S.spot === s ? null : s; render();
+  });
+}
+
+// --- Listening clock (spiral of days) ---------------------------------------
+let spiralState = null;
+function renderSpiral(R) {
+  const cv = document.getElementById("spiral");
+  const size = cv.clientWidth, dpr = devicePixelRatio || 1;
+  cv.width = size * dpr; cv.height = size * dpr;
+  const ctx = cv.getContext("2d");
+  ctx.scale(dpr, dpr);
+  const c = size / 2, Rout = c - 40, R0 = Rout * 0.2;
+  const day0 = localDayStart(R.start), nDays = Math.max(1, Math.round((localDayStart(R.end) - day0) / DAY) + 1);
+  const ring = (Rout - R0) / nDays;
+  // Clock face
+  ctx.strokeStyle = css("--grid"); ctx.lineWidth = 1;
+  for (let h = 0; h < 24; h += 3) {
+    const a = h / 24 * 2 * Math.PI - Math.PI / 2;
+    ctx.beginPath(); ctx.moveTo(c + R0 * Math.cos(a), c + R0 * Math.sin(a));
+    ctx.lineTo(c + (Rout + 4) * Math.cos(a), c + (Rout + 4) * Math.sin(a)); ctx.stroke();
+    ctx.fillStyle = css("--text-secondary"); ctx.font = "11px system-ui, sans-serif";
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    const label = new Date(2000, 0, 1, h).toLocaleTimeString(undefined, { hour: "numeric" });
+    ctx.fillText(label, c + (Rout + 22) * Math.cos(a), c + (Rout + 16) * Math.sin(a));
+  }
+  ctx.beginPath(); ctx.arc(c, c, R0, 0, 2 * Math.PI); ctx.stroke();
+  ctx.beginPath(); ctx.arc(c, c, Rout, 0, 2 * Math.PI); ctx.stroke();
+  // Plays
+  ctx.globalCompositeOperation = css("--glow") || "source-over";
+  ctx.lineCap = "butt";
+  const lw = Math.max(0.7, ring * 0.82);
+  const colors = [...Array(SLOTS + 1).keys()].map(slotColor);
+  for (const p of R.plays) {
+    if (!listened(p)) continue;
+    const s = slotOf(p);
+    const d = Math.round((localDayStart(p[0]) - day0) / DAY);
+    const r = R0 + (d + 0.5) * ring;
+    const a0 = hourOf(p[0]) / 24 * 2 * Math.PI - Math.PI / 2;
+    const a1 = a0 + Math.max(p[1], 60) / DAY * 2 * Math.PI;
+    ctx.globalAlpha = S.spot === null ? (s < SLOTS ? 0.95 : 0.55) : (s === S.spot ? 1 : 0.08);
+    ctx.strokeStyle = colors[s]; ctx.lineWidth = lw;
+    ctx.beginPath(); ctx.arc(c, c, r, a0, a1); ctx.stroke();
+  }
+  ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over";
+  // Centre label
+  ctx.fillStyle = css("--text-secondary"); ctx.font = "11px system-ui, sans-serif"; ctx.textAlign = "center";
+  ctx.fillText(dateStr(day0, { month: "short", day: "numeric" }), c, c - 6);
+  ctx.fillText("↓ to today", c, c + 9);
+  spiralState = { c, R0, ring, day0, nDays, plays: R.plays };
+}
+document.getElementById("spiral").addEventListener("mousemove", ev => {
+  if (!spiralState) return;
+  const { c, R0, ring, day0, nDays, plays } = spiralState;
+  const box = ev.target.getBoundingClientRect();
+  const x = ev.clientX - box.left - c, y = ev.clientY - box.top - c;
+  const r = Math.hypot(x, y), d = Math.floor((r - R0) / ring);
+  if (d < 0 || d >= nDays) return hideTip();
+  let hour = ((Math.atan2(y, x) + Math.PI / 2) / (2 * Math.PI) * 24 + 24) % 24;
+  const dayStart = day0 + d * DAY;           // approximate across DST, fine for a tooltip
+  const t = dayStart + hour * 3600, slack = Math.max(300, 3600 * 24 / (2 * Math.PI * r) * 6);
+  let best = null, bestDist = Infinity;
+  for (const p of plays) {
+    if (p[0] < t - 3 * 3600) continue; if (p[0] > t + 3600) break;
+    if (!listened(p)) continue;
+    const dist = t < p[0] ? p[0] - t : t > p[0] + p[1] ? t - p[0] - p[1] : 0;
+    if (dist < bestDist) { bestDist = dist; best = p; }
+  }
+  const head = `<b>${dateStr(dayStart, { weekday: "short", month: "short", day: "numeric" })}</b>`;
+  if (!best || bestDist > slack) return showTip(`${head}, ${String(Math.floor(hour)).padStart(2, "0")}:${String(Math.floor(hour % 1 * 60)).padStart(2, "0")}<br>No music`, ev);
+  const tr = D.tracks[best[2]];
+  showTip(`${head}, ${timeStr(best[0])}<br>${sw(slotColor(slotOf(best)))}<b>${esc(tr[0])}</b><br>${esc(D.artists[tr[1]])}`, ev);
+});
+document.getElementById("spiral").addEventListener("mouseleave", hideTip);
+
+// --- Day shape: 100% stacked share per hour + time-of-day signatures ------------
+function renderDayShape(R) {
+  const el = document.getElementById("dayshape");
+  const L = R.plays.filter(listened);
+  if (!L.length) { el.innerHTML = `<div class="empty">No plays yet</div>`; document.getElementById("sigs").innerHTML = ""; return; }
+  const bins = Array.from({ length: 24 }, () => new Float64Array(SLOTS + 1));
+  for (const p of L) bins[Math.floor(hourOf(p[0]))][slotOf(p)] += p[1];
+  const W = 460, H = 230, m = { l: 34, r: 8, t: 8, b: 22 };
+  const x = h => m.l + (h + 0.5) / 24 * (W - m.l - m.r), y = v => m.t + (1 - v) * (H - m.t - m.b);
+  const totals = bins.map(b => b.reduce((s, v) => s + v, 0));
+  let paths = "", cum = new Array(24).fill(0);
+  // Hours with very little music are left blank: a share of 2 songs is noise.
+  const busy = totals.map(t => t >= Math.max(...totals) * 0.03 && t > 0);
+  const runs = []; let run = [];
+  for (let h = 0; h < 24; h++) { if (busy[h]) run.push(h); else if (run.length) { runs.push(run); run = []; } }
+  if (run.length) runs.push(run);
+  for (let s = 0; s <= SLOTS; s++) {
+    const lo = cum.slice(), hi = cum.map((c, h) => c + (totals[h] ? bins[h][s] / totals[h] : 0));
+    const op = S.spot === null || S.spot === s ? 1 : 0.15;
+    for (const r of runs) {
+      const pad = r.length === 1 ? 0.35 : 0;   // a lone busy hour still gets some width
+      const xs = r.length === 1 ? [x(r[0]) - pad * 18, x(r[0]) + pad * 18] : r.map(x);
+      const hs = r.length === 1 ? [r[0], r[0]] : r;
+      const top = hs.map((h, i) => [xs[i], y(hi[h])]), bot = hs.map((h, i) => [xs[i], y(lo[h])]);
+      paths += `<path d="${area(top, bot)}" fill="${slotColor(s)}" opacity="${op}" stroke="${css("--surface-1")}" stroke-width="1.5"/>`;
+    }
+    cum = hi;
+  }
+  let axes = "";
+  for (const v of [0, 0.5, 1]) axes += `<text x="${m.l - 6}" y="${y(v) + 4}" text-anchor="end">${v * 100}%</text>`;
+  for (const h of [0, 6, 12, 18, 23]) axes += `<text x="${x(h)}" y="${H - 6}" text-anchor="middle">${new Date(2000, 0, 1, h).toLocaleTimeString(undefined, { hour: "numeric" })}</text>`;
+  // Volume per hour as a faint strip on top, so empty hours read as empty
+  const maxT = Math.max(...totals);
+  let vol = totals.map((t, h) => `<rect x="${x(h) - 7}" y="${m.t - 6}" width="14" height="3" rx="1.5" fill="${css("--text-secondary")}" opacity="${0.1 + 0.8 * t / maxT}"/>`).join("");
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Artist share by hour of day">${vol}${paths}${axes}<rect id="dsHit" x="${m.l}" y="${m.t}" width="${W - m.l - m.r}" height="${H - m.t - m.b}" fill="transparent"/></svg>
+    <div class="hint">The grey dashes on top show how much you listen at each hour. Quiet hours are left blank.</div>`;
+  el.querySelector("#dsHit").addEventListener("mousemove", ev => {
+    const box = ev.target.getBoundingClientRect();
+    const h = Math.max(0, Math.min(23, Math.floor((ev.clientX - box.left) / box.width * 24)));
+    const rows = [...bins[h]].map((v, s) => [s, v]).filter(r => r[1] > 0).sort((a, b) => b[1] - a[1]);
+    showTip(`<b>${String(h).padStart(2, "0")}:00 to ${String((h + 1) % 24).padStart(2, "0")}:00</b> · ${fmtH(totals[h])}<br>` +
+      rows.map(([s, v]) => `<div class="row"><span>${sw(slotColor(s))}${esc(s < SLOTS ? D.artists[S.topArtists[s]] : "Other")}</span><span>${pct(v / totals[h])}</span></div>`).join(""), ev);
+  });
+  el.querySelector("#dsHit").addEventListener("mouseleave", hideTip);
+  renderSignatures(L);
+}
+
+function renderSignatures(L) {
+  // For each part of the day: the artist and song you play much more then than usual.
+  const inP = (h, [, a, b]) => a < b ? h >= a && h < b : h >= a || h < b;
+  const total = L.reduce((s, p) => s + p[1], 0);
+  const allA = new Map(), allT = new Map();
+  for (const p of L) { const a = D.tracks[p[2]][1]; allA.set(a, (allA.get(a) || 0) + p[1]); allT.set(p[2], (allT.get(p[2]) || 0) + 1); }
+  const html = PERIODS.map(per => {
+    const P = L.filter(p => inP(hourOf(p[0]), per));
+    const pt = P.reduce((s, p) => s + p[1], 0);
+    if (P.length < 10) return `<div class="sig"><div class="when">${per[0]}</div><div class="why">Not enough music yet</div></div>`;
+    const a = new Map(), t = new Map();
+    for (const p of P) { const ai = D.tracks[p[2]][1]; a.set(ai, (a.get(ai) || 0) + p[1]); t.set(p[2], (t.get(p[2]) || 0) + 1); }
+    const lift = ([k, v], all, tot, n) => (v / pt) / (all.get(k) / tot);
+    const bestA = [...a].filter(([k, v]) => v / pt > 0.02).sort((x, y) => lift(y, allA, total) - lift(x, allA, total))[0];
+    const bestT = [...t].filter(([k, v]) => v >= 3).sort((x, y) => (y[1] / P.length) / (allT.get(y[0]) / L.length) - (x[1] / P.length) / (allT.get(x[0]) / L.length))[0];
+    const liftA = bestA ? lift(bestA, allA, total) : 0;
+    return `<div class="sig"><div class="when">${per[0]} · ${pct(pt / total)} of your listening</div>
+      <div class="who">${bestA ? esc(D.artists[bestA[0]]) : "–"}</div>
+      <div class="why">${bestA ? `${liftA.toFixed(1)}× more than the rest of the day` : ""}</div>
+      ${bestT ? `<div class="why">Song: ${esc(D.tracks[bestT[0]][0])}</div>` : ""}</div>`;
+  }).join("");
+  document.getElementById("sigs").innerHTML = html;
+}
+
+// --- Taste river (streamgraph) ------------------------------------------------
+function renderRiver(R) {
+  const el = document.getElementById("river");
+  const L = R.plays.filter(listened);
+  if (L.length < 2) { el.innerHTML = `<div class="empty">Not enough plays yet</div>`; return; }
+  const B = binner(L[0][0], L[L.length - 1][0]);
+  const n = B.edges.length;
+  const v = Array.from({ length: n }, () => new Float64Array(SLOTS + 1));
+  for (const p of L) v[B.index(p[0])][slotOf(p)] += p[1];
+  document.getElementById("riverSub").textContent = `How your listening time flows between artists, per ${B.unit}. The river is wider when you listen more.`;
+  const W = 1100, H = 280, m = { l: 10, r: 10, t: 10, b: 24 };
+  const x = i => n === 1 ? W / 2 : m.l + i / (n - 1) * (W - m.l - m.r);
+  const totals = v.map(b => b.reduce((s, x) => s + x, 0)), maxT = Math.max(...totals) || 1;
+  const k = (H - m.t - m.b) / maxT, mid = m.t + (H - m.t - m.b) / 2;
+  // Order layers with the biggest in the middle so the river looks balanced.
+  const stackOrder = [6, 4, 2, 0, 1, 3, 5, 7].filter(s => s <= SLOTS);
+  let cum = totals.map(t => mid - t * k / 2), paths = "";
+  for (const s of stackOrder) {
+    const lo = cum.slice(), hi = cum.map((c, i) => c + v[i][s] * k);
+    const op = S.spot === null || S.spot === s ? 0.92 : 0.12;
+    paths += `<path d="${area(lo.map((y, i) => [x(i), y]), hi.map((y, i) => [x(i), y]))}" fill="${slotColor(s)}" opacity="${op}" stroke="${css("--surface-1")}" stroke-width="1"/>`;
+    cum = hi;
+  }
+  let axes = "", step = Math.max(1, Math.ceil(n / 8));
+  for (let i = 0; i < n; i += step) axes += `<text x="${x(i)}" y="${H - 6}" text-anchor="middle">${dateStr(B.edges[i], B.unit === "month" ? { month: "short", year: "2-digit" } : { month: "short", day: "numeric" })}</text>`;
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Streamgraph of listening time per artist over time">
+    <line class="axis" x1="${m.l}" x2="${W - m.r}" y1="${mid}" y2="${mid}" opacity="0.5"/>${paths}${axes}
+    <line id="rvCross" y1="${m.t}" y2="${H - m.b}" stroke="${css("--text-secondary")}" stroke-width="1" opacity="0"/>
+    <rect id="rvHit" x="0" y="0" width="${W}" height="${H - m.b}" fill="transparent"/></svg>`;
+  const cross = el.querySelector("#rvCross");
+  el.querySelector("#rvHit").addEventListener("mousemove", ev => {
+    const box = ev.target.getBoundingClientRect();
+    const i = Math.max(0, Math.min(n - 1, Math.round(((ev.clientX - box.left) / box.width * W - m.l) / (W - m.l - m.r) * (n - 1))));
+    cross.setAttribute("x1", x(i)); cross.setAttribute("x2", x(i)); cross.setAttribute("opacity", 0.6);
+    const rows = [...v[i]].map((val, s) => [s, val]).filter(r => r[1] > 0).sort((a, b) => b[1] - a[1]);
+    showTip(`<b>${B.label(B.edges[i])}</b> · ${fmtH(totals[i])}<br>` +
+      rows.map(([s, val]) => `<div class="row"><span>${sw(slotColor(s))}${esc(s < SLOTS ? D.artists[S.topArtists[s]] : "Other")}</span><span>${fmtH(val)}</span></div>`).join(""), ev);
+  });
+  el.querySelector("#rvHit").addEventListener("mouseleave", () => { hideTip(); cross.setAttribute("opacity", 0); });
+}
+
+// --- Obsessions (ridgeline) ---------------------------------------------------
+function renderRidges(R) {
+  const el = document.getElementById("ridges");
+  const L = R.plays.filter(listened);
+  if (L.length < 2) { el.innerHTML = `<div class="empty">Not enough plays yet</div>`; return; }
+  const B = binner(R.start, R.end), n = B.edges.length;
+  document.getElementById("obsUnit").textContent = B.unit;
+  const per = new Map();
+  for (const p of L) {
+    if (!per.has(p[2])) per.set(p[2], new Float64Array(n));
+    per.get(p[2])[B.index(p[0])]++;
+  }
+  if (B.unit === "day") {   // daily counts are spiky: show a 5-day running average
+    for (const [t, arr] of per) per.set(t, arr.map((_, i) => { let s = 0, w = 0; for (let k = -2; k <= 2; k++) if (arr[i + k] !== undefined) { s += arr[i + k] * (3 - Math.abs(k)); w += 3 - Math.abs(k); } return s / w; }));
+  }
+  const songs = [...per].map(([t, arr]) => {
+    let pk = 0; arr.forEach((c, i) => { if (c > arr[pk]) pk = i; });
+    return { t, arr, peak: arr[pk], pk, total: arr.reduce((s, c) => s + c, 0) };
+  }).filter(s => s.peak >= (B.unit === "day" ? 1 : 2)).sort((a, b) => b.peak - a.peak || b.total - a.total).slice(0, 10).sort((a, b) => a.pk - b.pk);
+  if (!songs.length) { el.innerHTML = `<div class="empty">No song has been played more than once per ${B.unit} yet</div>`; return; }
+  const W = 760, row = 34, lab = 210, H = songs.length * row + 70, maxP = Math.max(...songs.map(s => s.peak));
+  const x = i => lab + (n === 1 ? 0.5 : i / (n - 1)) * (W - lab - 10);
+  let g = "";
+  songs.forEach((s, j) => {
+    const base = 40 + j * row + row;
+    const top = [...s.arr].map((c, i) => [x(i), base - c / maxP * row * 1.9]);
+    const bot = top.map(([px]) => [px, base]);
+    const sl = artistSlot[D.tracks[s.t][1]];
+    const op = S.spot === null || S.spot === sl ? 0.9 : 0.15;
+    const tr = D.tracks[s.t];
+    g += `<g class="ridge" data-j="${j}"><path d="${area(top, bot)}" fill="${slotColor(sl)}" opacity="${op}" stroke="${css("--surface-1")}" stroke-width="2"/>
+      <text x="${lab - 10}" y="${base - 12}" text-anchor="end" style="fill:var(--text-primary);font-size:12px">${esc(tr[0].length > 28 ? tr[0].slice(0, 27) + "…" : tr[0])}</text>
+      <text x="${lab - 10}" y="${base + 1}" text-anchor="end">${esc(D.artists[tr[1]].slice(0, 30))}</text>
+      <rect x="0" y="${base - row}" width="${W}" height="${row}" fill="transparent"/></g>`;
+  });
+  let axes = "", step = Math.max(1, Math.ceil(n / 6));
+  for (let i = 0; i < n; i += step) axes += `<text x="${x(i)}" y="${H - 4}" text-anchor="middle">${dateStr(B.edges[i], B.unit === "month" ? { month: "short", year: "2-digit" } : { month: "short", day: "numeric" })}</text>`;
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Plays over time for your most repeated songs">${g}${axes}</svg>`;
+  el.querySelectorAll(".ridge").forEach(node => {
+    node.addEventListener("mousemove", ev => {
+      const s = songs[+node.dataset.j], tr = D.tracks[s.t];
+      showTip(`<b>${esc(tr[0])}</b><br>${esc(D.artists[tr[1]])}<br>Peak: ${+s.peak.toFixed(1)} plays ${B.unit === "day" ? "a day around" : "in the"} ${B.label(B.edges[s.pk])}<br>${s.total} plays in this range`, ev);
+    });
+    node.addEventListener("mouseleave", hideTip);
+  });
+}
+
+// --- Weekly rhythm heatmap ---------------------------------------------------
+function renderHeat(R) {
+  const el = document.getElementById("heat");
+  const time = Array.from({ length: 7 }, () => new Float64Array(24));
+  const all = Array.from({ length: 7 }, () => new Float64Array(24)), skip = Array.from({ length: 7 }, () => new Float64Array(24));
+  for (const p of R.plays) {
+    const w = weekdayOf(p[0]), h = Math.floor(hourOf(p[0]));
+    if (listened(p)) time[w][h] += p[1];
+    all[w][h]++; if (p[3] & 1) skip[w][h]++;
+  }
+  const weeks = Math.max(1, (R.end - R.start) / DAY / 7);
+  const isSkip = S.heat === "skip";
+  const val = (w, h) => isSkip ? (all[w][h] >= 5 ? skip[w][h] / all[w][h] : null) : time[w][h] / weeks / 60;
+  let max = 0; for (let w = 0; w < 7; w++) for (let h = 0; h < 24; h++) max = Math.max(max, val(w, h) || 0);
+  document.getElementById("heatSub").textContent = isSkip ? "Share of songs skipped (cells with fewer than 5 songs are blank)." : "Average minutes of music per week.";
+  const ramp = [1, 2, 3, 4, 5, 6].map(i => css(`--q${i}`));
+  const W = 460, cw = (W - 36) / 24, ch = 22, H = 7 * ch + 22;
+  let cells = "";
+  for (let w = 0; w < 7; w++) {
+    cells += `<text x="28" y="${w * ch + ch / 2 + 4}" text-anchor="end">${WEEKDAYS[w]}</text>`;
+    for (let h = 0; h < 24; h++) {
+      const v = val(w, h);
+      const fill = v === null || v === 0 || !max ? css("--q0") : ramp[Math.min(5, Math.floor(v / max * 6))];
+      cells += `<rect class="hc" data-w="${w}" data-h="${h}" x="${34 + h * cw}" y="${w * ch}" width="${cw - 2}" height="${ch - 2}" rx="3" fill="${fill}"/>`;
+    }
+  }
+  for (const h of [0, 6, 12, 18]) cells += `<text x="${34 + h * cw}" y="${H - 4}">${new Date(2000, 0, 1, h).toLocaleTimeString(undefined, { hour: "numeric" })}</text>`;
+  const scale = ramp.map(c => `<span style="display:inline-block;width:18px;height:8px;border-radius:2px;background:${c};margin-right:2px"></span>`).join("");
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Heatmap by weekday and hour">${cells}</svg>
+    <div class="hint">${isSkip ? "fewer skips" : "less"} ${scale} ${isSkip ? `more skips (up to ${pct(max)})` : `more (up to ${Math.round(max)} min)`}</div>`;
+  el.querySelectorAll(".hc").forEach(r => {
+    r.addEventListener("mousemove", ev => {
+      const w = +r.dataset.w, h = +r.dataset.h, v = val(w, h);
+      showTip(`<b>${WEEKDAYS[w]} ${String(h).padStart(2, "0")}:00</b><br>` + (isSkip
+        ? (v === null ? `Only ${all[w][h]} songs` : `${pct(v)} skipped (${skip[w][h]} of ${all[w][h]})`)
+        : `${Math.round(v)} min per week on average`), ev);
+    });
+    r.addEventListener("mouseleave", hideTip);
+  });
+}
+document.querySelectorAll("#heatMode button").forEach(b => b.onclick = () => {
+  S.heat = b.dataset.m;
+  document.querySelectorAll("#heatMode button").forEach(x => x.setAttribute("aria-pressed", x === b));
+  renderHeat(inRange());
+});
+
+// --- Mood clock -------------------------------------------------------------
+function renderMoods(R) {
+  const el = document.getElementById("moods");
+  const fc = i => css(`--s${i + 1}`);
+  document.getElementById("moodLegend").innerHTML = FACTORS.map((f, i) =>
+    `<button style="--c:${fc(i)};cursor:default">${f}</button>`).join("") +
+    `<span class="hint" style="margin:3px 0 0 4px">Sublime: wonder, nostalgia, peace… Vital: power, joy. Uneasy: tension, sadness.</span>`;
+  const M = R.moods.filter(c => c[1] || c[3] !== null);
+  if (!M.length) { el.innerHTML = `<div class="empty">No check-ins in this range yet. They show up here as you answer them.</div>`; return; }
+  const W = 380, c = W / 2, r0 = 40, r1 = c - 30;
+  const rad = ar => r0 + ((ar ?? 0) + 2) / 4 * (r1 - r0);
+  let g = "";
+  for (const lvl of [-2, 0, 2]) g += `<circle cx="${c}" cy="${c}" r="${rad(lvl)}" fill="none" class="axis"/>`;
+  for (let h = 0; h < 24; h += 6) {
+    const a = h / 24 * 2 * Math.PI - Math.PI / 2;
+    g += `<line class="axis" x1="${c + r0 * Math.cos(a)}" y1="${c + r0 * Math.sin(a)}" x2="${c + r1 * Math.cos(a)}" y2="${c + r1 * Math.sin(a)}"/>`;
+    g += `<text x="${c + (r1 + 16) * Math.cos(a)}" y="${c + (r1 + 16) * Math.sin(a) + 4}" text-anchor="middle">${new Date(2000, 0, 1, h).toLocaleTimeString(undefined, { hour: "numeric" })}</text>`;
+  }
+  g += `<text x="${c}" y="${c - rad(2) + 12}" text-anchor="middle">energetic</text><text x="${c}" y="${c + 4}" text-anchor="middle">calm</text>`;
+  M.forEach((m, i) => {
+    const a = hourOf(m[0]) / 24 * 2 * Math.PI - Math.PI / 2, r = rad(m[3]) + ((i * 37) % 11 - 5);
+    const f = m[1] in GEMS_FACTOR ? GEMS_FACTOR[m[1]] : null;
+    const fill = f === null ? css("--other") : fc(f);
+    g += `<circle class="md" data-i="${i}" cx="${c + r * Math.cos(a)}" cy="${c + r * Math.sin(a)}" r="5.5" fill="${fill}" stroke="${css("--surface-1")}" stroke-width="2"/>`;
+    if (m[6]) g += `<circle cx="${c + r * Math.cos(a)}" cy="${c + r * Math.sin(a)}" r="9" fill="none" stroke="${fill}" stroke-width="1.5"/>`;
+  });
+  // Most felt
+  const counts = new Map(); M.forEach(m => m[1] && counts.set(m[1], (counts.get(m[1]) || 0) + 1));
+  const top = [...counts].sort((a, b) => b[1] - a[1]).slice(0, 5), mx = top[0]?.[1] || 1;
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${W}" style="max-width:380px;margin:0 auto" role="img" aria-label="Check-ins by time of day and energy">${g}</svg>
+    <table style="margin-top:8px">${top.map(([e, n]) => `<tr><td class="name">${esc(e)}</td><td style="width:55%"><div class="bar" style="width:${n / mx * 100}%;background:${fc(GEMS_FACTOR[e] ?? 0)}"></div></td><td class="num">${n}</td></tr>`).join("")}</table>`;
+  el.querySelectorAll(".md").forEach(node => {
+    node.addEventListener("mousemove", ev => {
+      const m = M[+node.dataset.i], tr = m[4] >= 0 ? D.tracks[m[4]] : null;
+      const v = m[2] === null ? "" : ` · mood ${m[2] > 0 ? "+" : ""}${m[2]}`;
+      showTip(`<b>${esc(m[1] || "no feeling picked")}</b>${v}${m[3] === null ? "" : ` · energy ${m[3] > 0 ? "+" : ""}${m[3]}`}<br>${dateStr(m[0], { weekday: "short", month: "short", day: "numeric" })}, ${timeStr(m[0])}` +
+        (tr ? `<br>${esc(tr[0])} · ${esc(D.artists[tr[1]])}` : "") + (m[5] ? `<br>“${esc(m[5])}”` : "") + (m[6] ? "<br>Has a memory" : ""), ev);
+    });
+    node.addEventListener("mouseleave", hideTip);
+  });
+}
+
+// --- Exploring vs comfort --------------------------------------------------------
+function renderDiscovery(R) {
+  const el = document.getElementById("discovery");
+  const L = R.plays.filter(listened);
+  if (L.length < 2) { el.innerHTML = `<div class="empty">Not enough plays yet</div>`; return; }
+  const B = binner(R.start, R.end), n = B.edges.length;
+  const tot = new Float64Array(n), fresh = new Float64Array(n);
+  for (const p of L) {
+    const i = B.index(p[0]); tot[i] += p[1];
+    if (B.index(firstHeard[p[2]]) === i && firstHeard[p[2]] >= B.edges[0]) fresh[i] += p[1];
+  }
+  const warmup = D.plays[0][0] + 30 * DAY;   // everything is "new" in the first month of data
+  const share = [...tot].map((t, i) => t && B.edges[i] >= warmup ? fresh[i] / t : null);
+  if (!share.some(v => v !== null)) { el.innerHTML = `<div class="empty">Needs more than a month of listening history</div>`; return; }
+  const W = 640, H = 170, m = { l: 34, r: 10, t: 10, b: 22 };
+  const x = i => m.l + (n === 1 ? 0.5 : i / (n - 1)) * (W - m.l - m.r);
+  const mx = Math.max(0.1, ...share.filter(s => s !== null));
+  const y = v => m.t + (1 - v / mx) * (H - m.t - m.b);
+  const pts = share.map((s, i) => s === null ? null : [x(i), y(s)]).filter(Boolean);
+  let axes = "";
+  for (const v of [0, mx / 2, mx]) axes += `<line class="axis" x1="${m.l}" x2="${W - m.r}" y1="${y(v)}" y2="${y(v)}"/><text x="${m.l - 6}" y="${y(v) + 4}" text-anchor="end">${pct(v)}</text>`;
+  const step = Math.max(1, Math.ceil(n / 7));
+  for (let i = 0; i < n; i += step) axes += `<text x="${x(i)}" y="${H - 6}" text-anchor="middle">${dateStr(B.edges[i], B.unit === "month" ? { month: "short", year: "2-digit" } : { month: "short", day: "numeric" })}</text>`;
+  const s1 = css("--s3");
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Share of listening on new songs over time">${axes}
+    <path d="${area(pts, pts.map(([px]) => [px, y(0)]))}" fill="${s1}" opacity="0.18"/>
+    <path d="${smooth(pts)}" fill="none" stroke="${s1}" stroke-width="2"/>
+    <circle id="dcDot" r="4.5" fill="${s1}" stroke="${css("--surface-1")}" stroke-width="2" opacity="0"/>
+    <rect id="dcHit" x="${m.l}" y="0" width="${W - m.l - m.r}" height="${H - m.b}" fill="transparent"/></svg>
+    <div class="hint">Higher means you were exploring; lower means you were in your comfort zone.</div>`;
+  const dot = el.querySelector("#dcDot");
+  el.querySelector("#dcHit").addEventListener("mousemove", ev => {
+    const box = ev.target.getBoundingClientRect();
+    const i = Math.max(0, Math.min(n - 1, Math.round((ev.clientX - box.left) / box.width * (n - 1))));
+    if (share[i] === null) return hideTip();
+    dot.setAttribute("cx", x(i)); dot.setAttribute("cy", y(share[i])); dot.setAttribute("opacity", 1);
+    showTip(`<b>${B.label(B.edges[i])}</b><br>${pct(share[i])} on songs new to you<br>${fmtH(fresh[i])} of ${fmtH(tot[i])}`, ev);
+  });
+  el.querySelector("#dcHit").addEventListener("mouseleave", () => { hideTip(); dot.setAttribute("opacity", 0); });
+}
+
+function renderTable(R) {
+  const el = document.getElementById("table");
+  const a = new Map();
+  for (const p of R.plays) {
+    const ai = D.tracks[p[2]][1];
+    if (!a.has(ai)) a.set(ai, { secs: 0, plays: 0, all: 0, skip: 0 });
+    const r = a.get(ai); r.all++; if (p[3] & 1) r.skip++;
+    if (listened(p)) { r.secs += p[1]; r.plays++; }
+  }
+  const rows = [...a].sort((x, y) => y[1].secs - x[1].secs).slice(0, 10);
+  if (!rows.length) { el.innerHTML = `<div class="empty">No plays yet</div>`; return; }
+  const mx = rows[0][1].secs || 1;
+  el.innerHTML = `<table><thead><tr><th>Artist</th><th></th><th class="num">Time</th><th class="num">Plays</th><th class="num">Skipped</th></tr></thead><tbody>` +
+    rows.map(([ai, r]) => `<tr><td class="name">${sw(slotColor(artistSlot[ai]))}${esc(D.artists[ai])}</td>
+      <td style="width:30%"><div class="bar" style="width:${r.secs / mx * 100}%;background:${slotColor(artistSlot[ai])}"></div></td>
+      <td class="num">${fmtH(r.secs)}</td><td class="num">${fmtN(r.plays)}</td><td class="num">${pct(r.skip / r.all)}</td></tr>`).join("") + `</tbody></table>`;
+}
+
+// ---------------------------------------------------------------- start
+document.querySelectorAll("#range button").forEach(b => b.onclick = () => {
+  S.days = +b.dataset.days;
+  document.querySelectorAll("#range button").forEach(x => x.setAttribute("aria-pressed", x === b));
+  render();
+});
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => D && render());
+let resizeTimer; addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => D && renderSpiral(inRange()), 150); });
+
+fetch("/api/data").then(r => r.json()).then(data => {
+  D = data;
+  const banner = document.getElementById("banner");
+  if (D.demo) {
+    banner.hidden = false;
+    banner.innerHTML = D.empty_real
+      ? `<b>Demo data.</b> No plays found yet in <code>data/listening.db</code>. Start the logger, or put Spotify's extended history files in <code>${esc(D.status.inbox_path)}</code>, then reload.`
+      : `<b>Demo data:</b> a made-up listener, so you can see what the board does.`;
+  }
+  prepare();
+  const span = D.plays.length ? (D.plays[D.plays.length - 1][0] - D.plays[0][0]) / DAY : 0;
+  S.days = span > 120 ? 365 : span > 35 ? 90 : 30;
+  if (span > 400) S.days = 0;
+  document.querySelectorAll("#range button").forEach(x => x.setAttribute("aria-pressed", +x.dataset.days === S.days));
+  render();
+}).catch(e => { document.getElementById("subtitle").textContent = "Could not load data: " + e; });
+</script>
+</body>
+</html>
