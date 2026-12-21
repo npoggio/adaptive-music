@@ -86,12 +86,34 @@ skipped while driving, biking or running.
 | Current place/activity + last events | `python context.py` |
 | Fake an event to test | `python context.py --test "start bike"` |
 
+## Wanted moods and song tags
+
+Check-ins ask, optionally, "How do you want to feel?". You can also tag at any
+moment, also away from home, by opening a URL from an iPhone Shortcut (so Siri
+works too): `https://ntfy.sh/<NTFY_TOPIC>-reply/publish?message=` plus
+
+- `song+unstoppable`: the song playing now makes me feel that
+- `want+wallow`: that's how I want to feel now
+
+Moods: `unstoppable`, `wallow`, `calm`, `uplifted` (and `same` for `want`).
+Tags are stored in `checkins` (`source='tag'`). If the laptop was asleep, the
+song is looked up afterwards in Spotify's recently played list (last 50 songs);
+if that isn't conclusive the tag is kept without a song.
+
+| What | Command |
+|---|---|
+| Send ready-made Shortcut URLs to the phone (ntfy app) | `python wanted.py --setup` |
+| Show the latest tags | `python wanted.py` |
+| Guess which other songs will boost you (needs 3+ tagged songs) | `python boost.py` (`--mood wallow` etc.) |
+
 ## Files
 
 - `logger.py` polls Spotify every 5 s and stores raw snapshots (`snapshots` table).
 - `events.py` derives song start/end, skip, replay, seek, pause/resume, volume and device changes (`events` table, rebuilt each run).
 - `checkin.py` PC popup check-ins while music plays and you're at the PC (`checkins` table).
 - `phone_checkin.py` the same check-ins as phone notifications, used on the Pi.
+- `wanted.py` wanted moods and on-demand song tags (`wanted` and `song_gives` in `checkins`).
+- `boost.py` ranks untagged songs by how much they resemble the tagged ones, by counting your own listening.
 - `context.py` place/activity events from iPhone Shortcuts (`context_events` table); `context_at()` gives the context at any moment.
 - `docs/checkin.html` the phone check-in page, served by `phone_checkin.py`.
   Windows needs inbound port 8770 allowed once (admin PowerShell):

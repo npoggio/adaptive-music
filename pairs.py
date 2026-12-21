@@ -63,6 +63,8 @@ def plays_from_events(conn):
             current["end"] = at
             current["ms"] = detail.get("progress_ms") or 0
         elif r["type"] in ("stop", "gap") and current:
+            if r["type"] == "gap":  # `at` is when logging resumed; the play ended before the gap
+                at -= timedelta(seconds=json.loads(r["detail"])["seconds"])
             current["end"] = current["end"] or at
             plays.append(current)
             current = None

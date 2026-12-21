@@ -63,6 +63,11 @@
   <div class="scale" id="arousal"></div>
   <div class="ends"><span>calm</span><span>wired</span></div>
 
+  <section id="wantedBox">
+    <h2>How do you want to feel? (optional)</h2>
+    <div class="grid" id="wanted"></div>
+  </section>
+
   <h2>A word or two (optional)</h2>
   <input id="words" autocomplete="off" autocapitalize="none" enterkeyhint="done">
 
@@ -98,7 +103,7 @@ const nextIds = (p.get("next") || "").split(",").filter(Boolean);
 // Sublimity, Vitality, Unease.
 const GEMS = ["wonder", "transcendence", "tenderness", "nostalgia", "peacefulness",
               "power", "joyful activation", "tension", "sadness"];
-const answer = { emotion: null, valence: null, arousal: null, has_memory: null };
+const answer = { emotion: null, valence: null, arousal: null, has_memory: null, wanted: null };
 
 document.getElementById("song").textContent = song || "the music right now";
 // Ask the laptop for the song and whether this is a review (also used for
@@ -107,6 +112,7 @@ fetch(`/info?c=${cid}&k=${encodeURIComponent(key || "")}`).then(r => r.ok ? r.js
   if (!info) return;
   document.getElementById("song").textContent = info.song;
   if (info.source === "review") {
+    document.getElementById("wantedBox").hidden = true;   // about earlier today, not now
     const played = info.played_at_utc ? new Date(info.played_at_utc) : null;
     document.getElementById("question").textContent = "How did this song make you feel?";
     const total = (Number(p.get("total")) || nextIds.length + 1);
@@ -136,6 +142,11 @@ group("emotions", "emotion", GEMS, v => v);
 group("valence", "valence", [-2, -1, 0, 1, 2], v => (v > 0 ? "+" : "") + v);
 group("arousal", "arousal", [-2, -1, 0, 1, 2], v => (v > 0 ? "+" : "") + v);
 
+// Same five moods as MOODS in wanted.py.
+const WANTED = { unstoppable: "💪 unstoppable", wallow: "🌧 let me wallow", calm: "🌊 calm",
+                 uplifted: "☀️ uplifted", same: "👌 just like this" };
+group("wanted", "wanted", Object.keys(WANTED), v => WANTED[v]);
+
 const words = document.getElementById("words");
 const memoryNote = document.getElementById("memoryNote");
 const memoryBtn = document.getElementById("memory");
@@ -150,7 +161,7 @@ memoryNote.addEventListener("input", () => {
 const save = document.getElementById("save");
 function update() {
   save.disabled = !(answer.emotion || answer.valence !== null || answer.arousal !== null ||
-                    answer.has_memory || words.value.trim() || memoryNote.value.trim());
+                    answer.has_memory || answer.wanted || words.value.trim() || memoryNote.value.trim());
 }
 words.addEventListener("input", update);
 

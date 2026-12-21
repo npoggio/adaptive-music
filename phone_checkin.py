@@ -24,6 +24,10 @@ How a check-in works
 
   Each answer can also mark "this song has a memory", with an optional note.
 
+  Tags: "song unstoppable" or "want wallow" sent to the reply topic at any
+  moment (Siri or a Shortcut) label the current song or your wanted mood.
+  See wanted.py.
+
   Ignore a check-in and it times out. iPhone Focus modes silence it.
   Pausing from the phone: send "pause 3" (hours), "resume" or "now" to the
   reply topic, e.g. with an iPhone Shortcut (see README).
@@ -50,6 +54,7 @@ from dotenv import load_dotenv
 from checkin import (MAX_GAP_MIN, MIN_GAP_MIN, PAUSE_FILE, ensure_schema, insert_checkin,
                      now_playing, paused_until, ready_to_prompt, set_pause, track_context)
 from common import ROOT, connect_db, setup_logging, single_instance, utc_now
+from wanted import fill_missing_songs, parse_tag, store_tag
 
 ANSWER_WINDOW_MIN = 20  # unanswered after this long = timeout
 LOCK_PORT = 47233
@@ -61,7 +66,8 @@ FACTORS = {
     "Vital": ("vitality", ["power", "joyful activation"]),
     "Uneasy": ("unease", ["tension", "sadness"]),
 }
-ANSWER_FIELDS = ("emotion", "valence", "arousal", "words", "has_memory", "memory_note")
+ANSWER_FIELDS = ("emotion", "valence", "arousal", "words", "has_memory", "memory_note",
+                 "wanted")
 
 # Evening review: a few songs from today, rated one after another.
 REVIEW_AT = (21, 30)      # local time
@@ -211,7 +217,7 @@ def listen(out_queue, stop):
                         continue
                     event = json.loads(line)
                     if event.get("event") == "message":
-                        out_queue.put((event["id"], event.get("message", "")))
+                        out_queue.put((event["id"], event.get("message", ""), event["time"]))
                         since = event["id"]  # resume from here after a reconnect
         except Exception as e:
             log.warning("Reply stream dropped (%s). Reconnecting in 15s.", e)
@@ -244,8 +250,11 @@ def parse(body):
     return values
 
 
-def handle_reply(conn, body):
-    """Process one tapped button (or a typed command). Returns 'now' to request a check-in."""
+def handle_reply(conn, body, sent_at=None):
+    """Process one tapped button (or a typed command). Returns 'now' to request a check-in.
+
+    sent_at: when ntfy received it (Unix seconds), which can be hours ago.
+    """
     text = body.strip().lower()
     if text.startswith("pause"):
         try:
@@ -261,6 +270,15 @@ def handle_reply(conn, body):
         return None
     if text == "now":
         return "now"
+
+    tag = parse_tag(text)
+    if tag:
+        now = datetime.now(timezone.utc)
+        # Never later than this PC's clock, which the song snapshots use too.
+        at = min(datetime.fromtimestamp(sent_at, timezone.utc), now) if sent_at else now
+        song = store_tag(conn, *tag, at)
+        log.info("Tag: %s = %s (%s)", *tag, song_text(song) if song else "song not known yet")
+        return None
 
     if text.startswith("{"):
         handle_page_answer(conn, json.loads(body))
@@ -334,7 +352,8 @@ def pick_review_songs(conn, n=REVIEW_SONGS):
         FROM events
         WHERE at_utc >= ? AND track_id IS NOT NULL
           AND track_id NOT IN (SELECT track_id FROM checkins
-                               WHERE prompted_at_utc >= ? AND track_id IS NOT NULL)
+                               WHERE prompted_at_utc >= ? AND track_id IS NOT NULL
+                                 AND source != 'tag')
         GROUP BY track_id
         HAVING finished > 0 OR replays > 0
         ORDER BY replays DESC, finished DESC, RANDOM()
@@ -405,15 +424,16 @@ def run():
     threading.Thread(target=serve_page, daemon=True).start()
 
     next_at = datetime.now(timezone.utc) + timedelta(minutes=10)
+    next_lookup = datetime.now(timezone.utc)
     log.info("Phone check-ins running. First one possible after %s.", next_at.astimezone())
     while True:
         try:
-            msg_id, body = replies.get(timeout=30)
+            msg_id, body, sent_at = replies.get(timeout=30)
         except queue.Empty:
-            msg_id, body = None, None
+            msg_id, body, sent_at = None, None, None
         try:
             if body is not None:
-                if handle_reply(conn, body) == "now":
+                if handle_reply(conn, body, sent_at) == "now":
                     start_checkin(conn, now_playing(conn), "phone-manual")
                 LAST_ID_FILE.write_text(msg_id)
             expire_pending(conn)
@@ -425,6 +445,10 @@ def run():
                     gap = timedelta(minutes=random.uniform(MIN_GAP_MIN, MAX_GAP_MIN))
                     next_at = datetime.now(timezone.utc) + gap
                     log.info("Next one possible after %s.", next_at.astimezone())
+            # Last, so a Spotify hiccup can't hold up the check-ins above.
+            if datetime.now(timezone.utc) >= next_lookup:
+                next_lookup = datetime.now(timezone.utc) + timedelta(minutes=5)
+                fill_missing_songs(conn, log)
         except requests.RequestException as e:
             log.warning("Could not reach ntfy (%s). Will try again.", e)
         except Exception:

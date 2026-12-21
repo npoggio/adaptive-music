@@ -48,8 +48,8 @@ CREATE TABLE IF NOT EXISTS checkins (
     id               INTEGER PRIMARY KEY,
     prompted_at_utc  TEXT NOT NULL,
     answered_at_utc  TEXT,
-    source           TEXT NOT NULL,   -- 'random', 'manual' or 'phone-...'
-    outcome          TEXT NOT NULL,   -- answered / dismissed / timeout / paused / pending
+    source           TEXT NOT NULL,   -- 'random', 'manual', 'phone-...', 'review' or 'tag'
+    outcome          TEXT NOT NULL,   -- answered / dismissed / timeout / paused / pending / tagged
     emotion          TEXT,            -- one of the GEMS labels
     words            TEXT,            -- free text instead of (or with) a label
     valence          INTEGER,         -- -2 (very negative) .. +2 (very positive)
@@ -77,6 +77,8 @@ CONTEXT_COLUMNS = {
     "has_memory": "INTEGER",        # 1 = "this song has a memory for me"
     "memory_note": "TEXT",          # optional, e.g. "summer 2019"
     "played_at_utc": "TEXT",        # evening review: when the song was played
+    "wanted": "TEXT",               # how you want to feel (see wanted.py)
+    "song_gives": "TEXT",           # on-demand tag: the mood this song gives you
 }
 # Snapshot columns copied into the check-in row.
 TRACK_FIELDS = ["track_id", "track_name", "artists", "progress_ms", "artist_ids", "album_id",
