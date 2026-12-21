@@ -1,0 +1,600 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fitness board</title>
+<link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
+<style>
+  :root {
+    color-scheme: light;
+    --page: #f6f6f4; --surface-1: #ffffff; --border: #e4e4e0;
+    --text-primary: #191919; --text-secondary: #666666; --grid: #ececec;
+    --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600;
+    --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --other: #9a9a9a;
+    --z1: #84b9f3; --z2: #519ced; --z3: #257de0; --z4: #1b64be; --z5: #0f4a96;
+    --route: #257de0; --route-sel: #f47230; --banner: #fff4e0; --banner-border: #f2c26b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --page: #111111; --surface-1: #191919; --border: #2c2c2c;
+      --text-primary: #efefef; --text-secondary: #9c9c9c; --grid: #2a2a2a;
+      --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05;
+      --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --other: #6f6f6f;
+      --z1: #1757ac; --z2: #2370cd; --z3: #338ced; --z4: #6aabf1; --z5: #9dc8f7;
+      --route: #338ced; --route-sel: #e76624; --banner: #2b2414; --banner-border: #7a5a1a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--text-primary);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { padding: 20px 24px 8px; display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: baseline; }
+  h1 { font-size: 22px; margin: 0; font-weight: 650; }
+  h2 { font-size: 15px; margin: 0 0 2px; font-weight: 600; }
+  .sub { color: var(--text-secondary); font-size: 13px; }
+  main { padding: 0 24px 40px; display: grid; gap: 16px; grid-template-columns: repeat(12, 1fr); }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 16px; min-width: 0; }
+  .span12 { grid-column: span 12; } .span8 { grid-column: span 8; } .span6 { grid-column: span 6; }
+  .span4 { grid-column: span 4; } .span3 { grid-column: span 3; }
+  @media (max-width: 980px) { .span8, .span6, .span4 { grid-column: span 12; } .span3 { grid-column: span 6; } }
+  .filters { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; }
+  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  .seg button { border: 0; background: var(--surface-1); color: var(--text-primary); padding: 6px 12px; cursor: pointer; font: inherit; }
+  .seg button + button { border-left: 1px solid var(--border); }
+  .seg button[aria-pressed="true"] { background: var(--text-primary); color: var(--surface-1); }
+  select, input[type=number] { font: inherit; padding: 5px 8px; border: 1px solid var(--border); border-radius: 8px;
+                               background: var(--surface-1); color: var(--text-primary); }
+  input[type=number] { width: 72px; }
+  label.inline { display: inline-flex; gap: 6px; align-items: center; color: var(--text-secondary); }
+  button.plain { font: inherit; padding: 6px 12px; border: 1px solid var(--border); border-radius: 8px;
+                 background: var(--surface-1); color: var(--text-primary); cursor: pointer; }
+  .banner { grid-column: span 12; background: var(--banner); border: 1px solid var(--banner-border); border-radius: 10px; padding: 12px 16px; }
+  .kpi .label { color: var(--text-secondary); font-size: 13px; }
+  .kpi .value { font-size: 28px; font-weight: 650; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .kpi .note { color: var(--text-secondary); font-size: 12px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 4px; font-size: 12px; color: var(--text-primary); }
+  .legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 3px;
+                         background: var(--c); margin-right: 6px; vertical-align: -1px; }
+  svg { display: block; width: 100%; overflow: visible; }
+  svg text { fill: var(--text-secondary); font-size: 11px; }
+  svg .lbl { fill: var(--text-primary); font-size: 12px; }
+  .axis line, .grid line { stroke: var(--grid); }
+  #tip { position: fixed; pointer-events: none; background: var(--surface-1); color: var(--text-primary);
+         border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 12px;
+         box-shadow: 0 4px 14px rgba(0,0,0,.15); display: none; z-index: 1000; max-width: 260px; }
+  #tip b { font-weight: 600; }
+  #map { height: 440px; border-radius: 8px; background: var(--page); }
+  .leaflet-container { background: var(--page); font: inherit; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  th { color: var(--text-secondary); font-weight: 500; font-size: 12px; cursor: pointer; user-select: none; }
+  td.num, th.num { text-align: right; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: var(--page); }
+  tbody tr.sel { outline: 2px solid var(--route-sel); outline-offset: -2px; }
+  .swatch { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 6px; background: var(--c); }
+  .tablewrap { max-height: 420px; overflow: auto; }
+  .row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  .checklist li { margin: 6px 0; }
+  .ok { font-weight: 600; } .todo { font-weight: 600; }
+  .ok::before { content: "✓ "; } .todo::before { content: "○ "; }
+  code { background: var(--page); padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+  .empty { color: var(--text-secondary); padding: 24px 0; text-align: center; }
+  details summary { cursor: pointer; color: var(--text-secondary); font-size: 12px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Fitness board</h1>
+  <span class="sub" id="headline">Loading…</span>
+</header>
+<main>
+  <div class="banner" id="banner" hidden></div>
+
+  <div class="card span12 filters">
+    <div class="seg" id="range" role="group" aria-label="Time range">
+      <button data-days="28">4 weeks</button><button data-days="91" aria-pressed="true">3 months</button>
+      <button data-days="365">12 months</button><button data-days="0">All</button>
+    </div>
+    <label class="inline">Type <select id="type"><option value="">All types</option></select></label>
+    <label class="inline" title="Used for heart rate zones. Default is 220 minus your age if the Health export includes your birth date, else 190.">
+      Max heart rate <input type="number" id="maxhr" min="120" max="230" step="1"> bpm</label>
+    <span style="flex:1"></span>
+    <button class="plain" id="rescan" title="Look for new files in fitness/inbox and data/health_inbox">Check for new data</button>
+  </div>
+
+  <div class="card span3 kpi"><div class="label">Workouts</div><div class="value" id="k-count">–</div><div class="note" id="k-count-n"></div></div>
+  <div class="card span3 kpi"><div class="label">Active time</div><div class="value" id="k-time">–</div><div class="note" id="k-time-n"></div></div>
+  <div class="card span3 kpi"><div class="label">Distance</div><div class="value" id="k-dist">–</div><div class="note" id="k-dist-n"></div></div>
+  <div class="card span3 kpi"><div class="label">Average heart rate</div><div class="value" id="k-hr">–</div><div class="note" id="k-hr-n"></div></div>
+
+  <section class="card span12">
+    <h2>Minutes per week</h2><div class="sub">Active minutes, stacked by workout type. Weeks start on Monday.</div>
+    <div class="legend" id="type-legend"></div>
+    <div id="weekly"></div>
+  </section>
+
+  <section class="card span4">
+    <h2>Workout types</h2><div class="sub">Total hours, with the number of workouts.</div>
+    <div id="types"></div>
+  </section>
+  <section class="card span4">
+    <h2>Workout length</h2><div class="sub">How many workouts fall in each duration.</div>
+    <div id="durations"></div>
+  </section>
+  <section class="card span4">
+    <h2>Heart rate zones</h2><div class="sub" id="zones-sub">Time in each zone across the selected workouts.</div>
+    <div id="zones"></div>
+  </section>
+
+  <section class="card span8">
+    <div class="row">
+      <div><h2>Routes</h2><div class="sub" id="map-sub">Every route in the selected range. Click a route or a row below to select it.</div></div>
+      <label class="inline" title="Off: routes are drawn on a blank background and nothing leaves this computer. On: map tiles are downloaded from OpenStreetMap, which sees which area you are looking at.">
+        <input type="checkbox" id="tiles"> Street map (loads OpenStreetMap tiles)</label>
+    </div>
+    <div id="map" style="margin-top:10px"></div>
+  </section>
+  <section class="card span4" id="detail">
+    <h2>Selected workout</h2>
+    <div class="sub" id="detail-sub">Pick a workout in the list or on the map.</div>
+    <div id="detail-body"></div>
+  </section>
+
+  <section class="card span12">
+    <div class="row"><h2>All workouts</h2><span class="sub" id="table-sub"></span></div>
+    <div class="tablewrap"><table id="table">
+      <thead><tr>
+        <th data-k="start">Date</th><th data-k="type">Type</th><th class="num" data-k="duration_s">Duration</th>
+        <th class="num" data-k="distance_km">Distance</th><th class="num" data-k="pace">Pace / speed</th>
+        <th class="num" data-k="avg_hr">Avg HR</th><th class="num" data-k="max_hr">Max HR</th>
+        <th class="num" data-k="energy_kcal">Active kcal</th><th data-k="route">Route</th>
+      </tr></thead><tbody></tbody></table></div>
+  </section>
+
+  <section class="card span12" id="setup">
+    <h2>Data sources</h2>
+    <div class="sub">What this board can read, and what is switched on right now.</div>
+    <ul class="checklist" id="sources"></ul>
+  </section>
+</main>
+<div id="tip" role="tooltip"></div>
+
+<script src="/vendor/leaflet/leaflet.js"></script>
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const NS = "http://www.w3.org/2000/svg";
+const ZONES = [
+  {name: "Zone 1", desc: "easy, under 60%", lo: 0, hi: 0.6, v: "--z1"},
+  {name: "Zone 2", desc: "light, 60–70%", lo: 0.6, hi: 0.7, v: "--z2"},
+  {name: "Zone 3", desc: "moderate, 70–80%", lo: 0.7, hi: 0.8, v: "--z3"},
+  {name: "Zone 4", desc: "hard, 80–90%", lo: 0.8, hi: 0.9, v: "--z4"},
+  {name: "Zone 5", desc: "maximum, 90%+", lo: 0.9, hi: 9, v: "--z5"},
+];
+const SLOTS = ["--s1", "--s2", "--s3", "--s4", "--s5", "--s6", "--s7"];
+const DIST_TYPES = /run|walk|cycl|hik|swim|row|wheelchair|ski|skat|paddl/i;
+
+let DATA = null, state = {days: 91, type: "", sel: null, sortK: "start", sortDir: -1};
+let typeColor = {}, map, routeLayer, tileLayer;
+
+// ---------- formatting
+const fmtDur = s => { s = Math.round(s / 60); const h = Math.floor(s / 60), m = s % 60; return h ? `${h} h ${String(m).padStart(2, "0")} min` : `${m} min`; };
+const fmtHours = s => (s / 3600 >= 10 ? Math.round(s / 3600) : (s / 3600).toFixed(1)) + " h";
+const fmtKm = k => k == null ? "–" : (k >= 100 ? Math.round(k) : k.toFixed(1)) + " km";
+const fmtDate = iso => new Date(iso).toLocaleDateString(undefined, {weekday: "short", month: "short", day: "numeric", year: "numeric"});
+const fmtTime = iso => new Date(iso).toLocaleTimeString(undefined, {hour: "numeric", minute: "2-digit"});
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+function pace(w) {
+  if (!w.distance_km || w.distance_km < 0.2) return "–";
+  if (/cycl/i.test(w.type)) return (w.distance_km / (w.duration_s / 3600)).toFixed(1) + " km/h";
+  const spk = w.duration_s / w.distance_km;
+  return `${Math.floor(spk / 60)}:${String(Math.round(spk % 60)).padStart(2, "0")} /km`;
+}
+function paceValue(w) { return w.distance_km > 0.2 ? w.duration_s / w.distance_km : null; }
+
+// ---------- tooltip
+const tip = $("#tip");
+function showTip(e, html) { tip.innerHTML = html; tip.style.display = "block"; moveTip(e); }
+function moveTip(e) {
+  const r = tip.getBoundingClientRect();
+  let x = e.clientX + 14, y = e.clientY + 14;
+  if (x + r.width > innerWidth - 8) x = e.clientX - r.width - 14;
+  if (y + r.height > innerHeight - 8) y = e.clientY - r.height - 14;
+  tip.style.left = x + "px"; tip.style.top = y + "px";
+}
+function hideTip() { tip.style.display = "none"; }
+function hover(el, html) {
+  el.addEventListener("mouseenter", e => showTip(e, typeof html === "function" ? html() : html));
+  el.addEventListener("mousemove", moveTip);
+  el.addEventListener("mouseleave", hideTip);
+}
+
+// ---------- svg helpers
+function svg(w, h) { const s = document.createElementNS(NS, "svg"); s.setAttribute("viewBox", `0 0 ${w} ${h}`); s.setAttribute("height", h); return s; }
+function el(parent, tag, attrs, text) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text != null) e.textContent = text;
+  parent.appendChild(e); return e;
+}
+// bar with rounded top (data end) and square base
+function barPath(x, y, w, h, r = 4) {
+  if (h <= 0) return "";
+  r = Math.min(r, w / 2, h);
+  return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
+}
+function hbarPath(x, y, w, h, r = 4) {
+  if (w <= 0) return "";
+  r = Math.min(r, h / 2, w);
+  return `M${x},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h - r}Q${x + w},${y + h} ${x + w - r},${y + h}H${x}Z`;
+}
+function niceMax(v) { if (v <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))); for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= v) return m * p; return 10 * p; }
+const width = id => Math.max(280, $(id).clientWidth || 600);
+
+// ---------- data shaping
+function filtered() {
+  const now = Date.now();
+  return DATA.workouts.filter(w =>
+    (!state.days || now - new Date(w.start) <= state.days * 864e5) &&
+    (!state.type || w.type === state.type));
+}
+function inRange() { const now = Date.now(); return DATA.workouts.filter(w => !state.days || now - new Date(w.start) <= state.days * 864e5); }
+function maxHr() { return +$("#maxhr").value || 190; }
+function zoneSeconds(w) {
+  const out = ZONES.map(() => 0), hr = w.hr || [], mx = maxHr();
+  for (let i = 0; i < hr.length; i++) {
+    const dt = Math.min(i + 1 < hr.length ? hr[i + 1][0] - hr[i][0] : 30, 120);
+    const f = hr[i][1] / mx;
+    const z = ZONES.findIndex(z => f >= z.lo && f < z.hi);
+    out[z < 0 ? 0 : z] += dt;
+  }
+  return out;
+}
+function mondayOf(d) { d = new Date(d); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d; }
+
+// ---------- renderers
+function renderKpis(ws) {
+  const secs = ws.reduce((a, w) => a + w.duration_s, 0);
+  const km = ws.reduce((a, w) => a + (w.distance_km || 0), 0);
+  const withHr = ws.filter(w => w.avg_hr);
+  const avg = withHr.length ? withHr.reduce((a, w) => a + w.avg_hr * w.duration_s, 0) / withHr.reduce((a, w) => a + w.duration_s, 0) : null;
+  const weeks = Math.max(1, (state.days || spanDays()) / 7);
+  $("#k-count").textContent = ws.length;
+  $("#k-count-n").textContent = `${(ws.length / weeks).toFixed(1)} per week`;
+  $("#k-time").textContent = fmtHours(secs);
+  $("#k-time-n").textContent = ws.length ? `${fmtDur(secs / ws.length)} average` : "";
+  $("#k-dist").textContent = fmtKm(km);
+  $("#k-dist-n").textContent = `${ws.filter(w => w.route && w.route.length).length} with a route`;
+  $("#k-hr").textContent = avg ? Math.round(avg) + " bpm" : "–";
+  $("#k-hr-n").textContent = withHr.length ? `from ${withHr.length} workouts with heart rate` : "no heart rate yet";
+}
+function spanDays() { const ws = DATA.workouts; return ws.length ? Math.max(7, (Date.now() - new Date(ws[0].start)) / 864e5) : 7; }
+
+function legendTypes(types) {
+  $("#type-legend").innerHTML = types.map(t => `<span style="--c:var(${typeColor[t]})">${esc(t)}</span>`).join("");
+}
+
+function renderWeekly(ws) {
+  const box = $("#weekly"); box.innerHTML = "";
+  if (!ws.length) { box.innerHTML = '<div class="empty">No workouts in this range.</div>'; legendTypes([]); return; }
+  const days = state.days || spanDays();
+  const end = mondayOf(new Date()), start = mondayOf(new Date(Date.now() - days * 864e5));
+  const weeks = [];
+  for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 7)) weeks.push({start: new Date(d), byType: {}, total: 0, n: 0});
+  const idx = d => Math.round((mondayOf(d) - start) / (7 * 864e5));
+  for (const w of ws) {
+    const k = idx(new Date(w.start)); if (k < 0 || k >= weeks.length) continue;
+    const g = groupOf(w.type), m = w.duration_s / 60;
+    weeks[k].byType[g] = (weeks[k].byType[g] || 0) + m; weeks[k].total += m; weeks[k].n++;
+  }
+  const order = typeOrder().filter(t => weeks.some(wk => wk.byType[t]));
+  legendTypes(order);
+  const W = width("#weekly"), H = 220, L = 40, B = 24, T = 8, plotW = W - L - 4, plotH = H - B - T;
+  const s = svg(W, H), ymax = niceMax(Math.max(...weeks.map(w => w.total)));
+  const g = el(s, "g", {class: "grid"});
+  for (let i = 0; i <= 4; i++) {
+    const y = T + plotH - plotH * i / 4;
+    el(g, "line", {x1: L, x2: W - 4, y1: y, y2: y});
+    el(s, "text", {x: L - 6, y: y + 4, "text-anchor": "end"}, Math.round(ymax * i / 4));
+  }
+  const slot = plotW / weeks.length, bw = Math.max(2, Math.min(28, slot * 0.7));
+  const labelEvery = Math.ceil(weeks.length / Math.max(1, Math.floor(plotW / 70)));
+  weeks.forEach((wk, i) => {
+    const x = L + slot * i + (slot - bw) / 2;
+    let y = T + plotH;
+    const parts = order.filter(t => wk.byType[t]);
+    parts.forEach((t, j) => {
+      const h = plotH * wk.byType[t] / ymax;
+      const top = j === parts.length - 1;
+      const gap = j > 0 ? 2 : 0;
+      const hh = Math.max(0, h - gap);
+      y -= h;
+      if (top) el(s, "path", {d: barPath(x, y, bw, hh), fill: `var(${typeColor[t]})`});
+      else el(s, "rect", {x, y: y, width: bw, height: hh, fill: `var(${typeColor[t]})`});
+    });
+    if (i % labelEvery === 0) el(s, "text", {x: x + bw / 2, y: H - 6, "text-anchor": "middle"}, wk.start.toLocaleDateString(undefined, {month: "short", day: "numeric"}));
+    const hit = el(s, "rect", {x: L + slot * i, y: T, width: slot, height: plotH, fill: "transparent"});
+    hover(hit, () => `<b>Week of ${wk.start.toLocaleDateString(undefined, {month: "long", day: "numeric"})}</b><br>${Math.round(wk.total)} min, ${wk.n} workout${wk.n === 1 ? "" : "s"}` +
+      parts.slice().reverse().map(t => `<br><span class="swatch" style="--c:var(${typeColor[t]})"></span>${esc(t)}: ${Math.round(wk.byType[t])} min`).join(""));
+  });
+  el(s, "line", {x1: L, x2: W - 4, y1: T + plotH, y2: T + plotH, stroke: css("--text-secondary"), "stroke-width": 1});
+  box.appendChild(s);
+}
+
+function hbars(box, rows, fmt, tipFn) {
+  box.innerHTML = "";
+  if (!rows.length) { box.innerHTML = '<div class="empty">Nothing to show.</div>'; return; }
+  const W = width("#" + box.id), rowH = 30, H = rows.length * rowH + 4, labelW = Math.min(150, W * 0.42), valW = 74;
+  const s = svg(W, H), mx = Math.max(...rows.map(r => r.v)) || 1;
+  rows.forEach((r, i) => {
+    const y = i * rowH + 4, bw = (W - labelW - valW) * r.v / mx;
+    el(s, "text", {x: 0, y: y + 15, class: "lbl"}, r.label);
+    el(s, "path", {d: hbarPath(labelW, y + 4, bw, 14), fill: `var(${r.c})`});
+    el(s, "text", {x: labelW + bw + 6, y: y + 15}, fmt(r));
+    const hit = el(s, "rect", {x: 0, y, width: W, height: rowH, fill: "transparent"});
+    hover(hit, () => tipFn(r));
+  });
+  box.appendChild(s);
+}
+
+function renderTypes() {
+  const ws = inRange(), by = {};
+  for (const w of ws) { const g = groupOf(w.type); (by[g] ||= {s: 0, n: 0, km: 0}); by[g].s += w.duration_s; by[g].n++; by[g].km += w.distance_km || 0; }
+  const rows = typeOrder().filter(t => by[t]).map(t => ({label: t, v: by[t].s, n: by[t].n, km: by[t].km, c: typeColor[t]}));
+  hbars($("#types"), rows, r => `${fmtHours(r.v)} · ${r.n}`,
+        r => `<b>${esc(r.label)}</b><br>${r.n} workouts, ${fmtHours(r.v)}<br>${fmtDur(r.v / r.n)} on average` + (r.km ? `<br>${fmtKm(r.km)} total` : ""));
+}
+
+function renderDurations(ws) {
+  const bins = [[0, 15, "under 15 min"], [15, 30, "15–30 min"], [30, 45, "30–45 min"], [45, 60, "45–60 min"], [60, 90, "1–1.5 h"], [90, 1e9, "over 1.5 h"]];
+  const rows = bins.map(([lo, hi, label]) => {
+    const n = ws.filter(w => w.duration_s / 60 >= lo && w.duration_s / 60 < hi).length;
+    return {label, v: n, c: "--s1"};
+  });
+  hbars($("#durations"), ws.length ? rows : [], r => String(r.v), r => `<b>${r.label}</b><br>${r.v} workout${r.v === 1 ? "" : "s"}`);
+}
+
+function zoneBar(box, secs, H = 26) {
+  const total = secs.reduce((a, b) => a + b, 0);
+  const W = width("#" + box.id), s = svg(W, H);
+  let x = 0;
+  const parts = secs.map((v, i) => ({v, i})).filter(p => p.v > 0);
+  parts.forEach((p, j) => {
+    const w = W * p.v / total - (j < parts.length - 1 ? 2 : 0);
+    const r = el(s, "rect", {x, y: 0, width: Math.max(0, w), height: H, rx: 4, fill: `var(${ZONES[p.i].v})`});
+    hover(r, `<b>${ZONES[p.i].name}</b> (${ZONES[p.i].desc} of max)<br>${fmtDur(p.v)}, ${Math.round(100 * p.v / total)}%`);
+    x += W * p.v / total;
+  });
+  return s;
+}
+
+function renderZones(ws) {
+  const box = $("#zones"); box.innerHTML = "";
+  const secs = ZONES.map(() => 0);
+  let used = 0;
+  for (const w of ws) if (w.hr && w.hr.length) { used++; zoneSeconds(w).forEach((v, i) => secs[i] += v); }
+  const total = secs.reduce((a, b) => a + b, 0);
+  $("#zones-sub").textContent = `Share of time in each zone, based on max heart rate ${maxHr()} bpm. ${used} of ${ws.length} workouts have heart rate.`;
+  if (!total) { box.innerHTML = '<div class="empty">No heart rate during these workouts yet.</div>'; return; }
+  const wrap = document.createElement("div"); wrap.id = "zonebar"; wrap.style.margin = "12px 0 10px"; box.appendChild(wrap);
+  wrap.appendChild(zoneBar(wrap, secs));
+  const t = document.createElement("table");
+  t.innerHTML = ZONES.map((z, i) => `<tr><td><span class="swatch" style="--c:var(${z.v})"></span>${z.name}</td><td class="sub">${z.desc}</td><td class="num">${fmtDur(secs[i])}</td><td class="num">${Math.round(100 * secs[i] / total)}%</td></tr>`).join("");
+  box.appendChild(t);
+}
+
+// ---------- map
+function initMap() {
+  map = L.map("map", {preferCanvas: true, zoomSnap: 0.25, attributionControl: true});
+  map.setView([20, 0], 2);
+  routeLayer = L.layerGroup().addTo(map);
+  $("#tiles").checked = localStorage.getItem("fitness.tiles") === "1";
+  $("#tiles").addEventListener("change", () => { localStorage.setItem("fitness.tiles", $("#tiles").checked ? "1" : "0"); setTiles(); });
+  setTiles();
+}
+function setTiles() {
+  if (tileLayer) { map.removeLayer(tileLayer); tileLayer = null; }
+  if ($("#tiles").checked) {
+    tileLayer = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+      {maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(map);
+  }
+}
+let lastFitKey = "";
+function renderMap(ws) {
+  routeLayer.clearLayers();
+  const withRoute = ws.filter(w => w.route && w.route.length > 1);
+  $("#map-sub").textContent = withRoute.length
+    ? `${withRoute.length} route${withRoute.length === 1 ? "" : "s"} in the selected range. Click a route or a row below to select it.`
+    : "No routes in this range. Outdoor workouts recorded with the Apple Watch carry GPS routes once they are exported.";
+  const bounds = [];
+  let selLine = null;
+  for (const w of withRoute) {
+    const isSel = w.id === state.sel;
+    const line = L.polyline(w.route, {color: css(isSel ? "--route-sel" : "--route"), weight: isSel ? 4 : 2, opacity: isSel ? 1 : 0.55});
+    line.on("click", () => select(w.id, false));
+    line.bindTooltip(`${esc(w.type)}, ${fmtDate(w.start)}<br>${fmtDur(w.duration_s)}${w.distance_km ? ", " + fmtKm(w.distance_km) : ""}`, {sticky: true});
+    line.addTo(routeLayer);
+    if (isSel) selLine = line;
+    w.route.forEach(p => bounds.push(p));
+  }
+  if (selLine) { selLine.bringToFront(); }
+  const key = withRoute.map(w => w.id).join(",");
+  if (bounds.length && key !== lastFitKey) { map.fitBounds(bounds, {padding: [20, 20]}); lastFitKey = key; }
+}
+
+// ---------- table + detail
+function renderTable(ws) {
+  const k = state.sortK, dir = state.sortDir;
+  const val = w => k === "pace" ? paceValue(w) : k === "route" ? (w.route ? w.route.length : 0) : w[k];
+  const rows = ws.slice().sort((a, b) => {
+    const x = val(a), y = val(b);
+    if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1;
+    return (x < y ? -1 : x > y ? 1 : 0) * dir;
+  });
+  $("#table-sub").textContent = `${ws.length} workouts. Click a column to sort.`;
+  const tb = $("#table tbody");
+  tb.innerHTML = rows.map(w => `<tr data-id="${esc(w.id)}" class="${w.id === state.sel ? "sel" : ""}">
+    <td>${fmtDate(w.start)}, ${fmtTime(w.start)}</td>
+    <td><span class="swatch" style="--c:var(${typeColor[groupOf(w.type)]})"></span>${esc(w.type)}${w.indoor === 1 ? ' <span class="sub">indoor</span>' : ""}</td>
+    <td class="num">${fmtDur(w.duration_s)}</td><td class="num">${fmtKm(w.distance_km)}</td><td class="num">${pace(w)}</td>
+    <td class="num">${w.avg_hr ? Math.round(w.avg_hr) : "–"}</td><td class="num">${w.max_hr ? Math.round(w.max_hr) : "–"}</td>
+    <td class="num">${w.energy_kcal ? Math.round(w.energy_kcal) : "–"}</td><td>${w.route && w.route.length > 1 ? "yes" : ""}</td></tr>`).join("") ||
+    '<tr><td colspan="9" class="empty">No workouts in this range.</td></tr>';
+  tb.querySelectorAll("tr[data-id]").forEach(tr => tr.addEventListener("click", () => select(tr.dataset.id, true)));
+}
+
+function renderDetail() {
+  const w = DATA.workouts.find(x => x.id === state.sel), body = $("#detail-body");
+  body.innerHTML = "";
+  if (!w) { $("#detail-sub").textContent = "Pick a workout in the list or on the map."; return; }
+  $("#detail-sub").innerHTML = `<b>${esc(w.type)}</b>, ${fmtDate(w.start)} at ${fmtTime(w.start)}`;
+  const facts = [["Duration", fmtDur(w.duration_s)], ["Distance", fmtKm(w.distance_km)], ["Pace / speed", pace(w)],
+    ["Average heart rate", w.avg_hr ? Math.round(w.avg_hr) + " bpm" : "–"], ["Max heart rate", w.max_hr ? Math.round(w.max_hr) + " bpm" : "–"],
+    ["Active energy", w.energy_kcal ? Math.round(w.energy_kcal) + " kcal" : "–"]];
+  if (w.elevation_m) facts.push(["Elevation gain", Math.round(w.elevation_m) + " m"]);
+  if (w.source) facts.push(["Recorded by", esc(w.source)]);
+  const t = document.createElement("table"); t.style.margin = "10px 0";
+  t.innerHTML = facts.map(([a, b]) => `<tr><td class="sub">${a}</td><td class="num">${b}</td></tr>`).join("");
+  body.appendChild(t);
+  if (w.hr && w.hr.length > 1) {
+    const h = document.createElement("div"); h.id = "hrchart"; body.appendChild(h);
+    h.innerHTML = `<h2 style="margin-top:6px">Heart rate</h2>`;
+    drawHr(h, w);
+    const z = document.createElement("div"); z.id = "detailzones"; z.style.marginTop = "10px"; body.appendChild(z);
+    z.appendChild(zoneBar(z, zoneSeconds(w), 18));
+    if (w.hr_source === "music_db") body.insertAdjacentHTML("beforeend", '<div class="sub" style="margin-top:6px">Heart rate taken from the all-day samples the music project receives.</div>');
+  } else {
+    body.insertAdjacentHTML("beforeend", '<div class="sub">No heart rate for this workout.</div>');
+  }
+}
+
+function drawHr(box, w) {
+  const W = width("#hrchart"), H = 150, L = 34, B = 20, T = 6, pw = W - L - 4, ph = H - B - T;
+  const hr = w.hr, tmax = Math.max(hr[hr.length - 1][0], 60), mx = maxHr();
+  const lo = Math.max(40, Math.floor((Math.min(...hr.map(p => p[1])) - 10) / 10) * 10);
+  const hi = Math.max(lo + 40, Math.ceil((Math.max(...hr.map(p => p[1])) + 5) / 10) * 10);
+  const X = t => L + pw * t / tmax, Y = b => T + ph - ph * (b - lo) / (hi - lo);
+  const s = svg(W, H);
+  ZONES.forEach(z => { // zone boundaries as faint reference lines
+    const b = z.lo * mx; if (b > lo && b < hi) { el(s, "line", {x1: L, x2: W - 4, y1: Y(b), y2: Y(b), stroke: css("--grid"), "stroke-dasharray": "3 3"}); el(s, "text", {x: W - 4, y: Y(b) - 3, "text-anchor": "end"}, z.name.replace("Zone ", "Z")); }
+  });
+  for (const b of [lo, (lo + hi) / 2, hi]) el(s, "text", {x: L - 6, y: Y(b) + 4, "text-anchor": "end"}, Math.round(b));
+  for (const f of [0, 0.5, 1]) el(s, "text", {x: X(tmax * f), y: H - 4, "text-anchor": f === 0 ? "start" : f === 1 ? "end" : "middle"}, Math.round(tmax * f / 60) + " min");
+  el(s, "path", {d: hr.map((p, i) => `${i ? "L" : "M"}${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join(""), fill: "none", stroke: css("--route-sel"), "stroke-width": 2, "stroke-linejoin": "round"});
+  const cross = el(s, "line", {y1: T, y2: T + ph, stroke: css("--text-secondary"), "stroke-width": 1, visibility: "hidden"});
+  const dot = el(s, "circle", {r: 4, fill: css("--route-sel"), stroke: css("--surface-1"), "stroke-width": 2, visibility: "hidden"});
+  const hit = el(s, "rect", {x: L, y: T, width: pw, height: ph, fill: "transparent"});
+  hit.addEventListener("mousemove", e => {
+    const r = s.getBoundingClientRect(), t = (e.clientX - r.left) * (W / r.width) - L;
+    const tt = t / pw * tmax; let best = hr[0];
+    for (const p of hr) if (Math.abs(p[0] - tt) < Math.abs(best[0] - tt)) best = p;
+    cross.setAttribute("x1", X(best[0])); cross.setAttribute("x2", X(best[0])); cross.setAttribute("visibility", "visible");
+    dot.setAttribute("cx", X(best[0])); dot.setAttribute("cy", Y(best[1])); dot.setAttribute("visibility", "visible");
+    showTip(e, `<b>${best[1]} bpm</b><br>${Math.floor(best[0] / 60)} min ${best[0] % 60 ? best[0] % 60 + " s" : ""} in`);
+  });
+  hit.addEventListener("mouseleave", () => { cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); hideTip(); });
+  box.appendChild(s);
+}
+
+function select(id, zoom) {
+  state.sel = state.sel === id && !zoom ? state.sel : id;
+  const w = DATA.workouts.find(x => x.id === id);
+  renderAll(false);
+  if (zoom && w && w.route && w.route.length > 1) map.fitBounds(w.route, {padding: [30, 30], maxZoom: 16});
+  if (!zoom) { const tr = document.querySelector(`tr[data-id="${CSS.escape(id)}"]`); if (tr) tr.scrollIntoView({block: "nearest"}); }
+}
+
+// ---------- sources checklist
+function renderSources() {
+  const s = DATA.status || {}, ws = DATA.workouts;
+  const real = !DATA.demo;
+  const items = [];
+  const routes = real ? ws.filter(w => w.route && w.route.length).length : 0;
+  items.push(s.health_inbox_with_workouts
+    ? `<li><span class="ok">Health Auto Export workouts</span>: ${s.health_inbox_with_workouts} upload${s.health_inbox_with_workouts === 1 ? "" : "s"} with workouts found in <code>data/health_inbox</code>.</li>`
+    : `<li><span class="todo">Health Auto Export workouts</span>: not arriving yet${s.health_inbox_files ? ` (${s.health_inbox_files} uploads seen, heart rate only)` : ""}. In the app, add a second automation: <b>Automations → New → REST API</b>, Data Type <b>Workouts</b>, turn on <b>Include Route Data</b> and heart rate, Format <b>JSON</b>, and use the same URL as your heart rate automation (<code>python heart_import.py --url</code> prints it). The heart import receiver must be running. Uploads land in <code>data/health_inbox</code> and show up here after "Check for new data". Workout export is a paid feature of the app.</li>`);
+  items.push(s.health_export_imported
+    ? `<li><span class="ok">Health app export</span>: imported (workouts, all-day heart rate, GPX routes).</li>`
+    : `<li><span class="todo">Health app export (full history)</span>: on the iPhone open <b>Health → your picture → Export All Health Data</b>, copy <code>export.zip</code> to <code>${esc(s.inbox_path || "fitness/inbox")}</code> and press "Check for new data". This gives every past workout with its route and heart rate. A big export can take a few minutes to read.</li>`);
+  items.push(`<li><span class="${routes ? "ok" : "todo"}">Routes</span>: ${routes ? `${routes} workouts with GPS.` : "none yet. They come with either source above (Health Auto Export needs Include Route Data on). Single <code>.gpx</code> files dropped into the inbox are matched to workouts by time."} The map draws them on a blank background; the street map is optional and fetches tiles from OpenStreetMap.</li>`);
+  items.push(`<li><span class="${s.music_db_exists ? "ok" : "todo"}">Heart rate fallback</span>: ${s.music_db_exists ? "workouts without their own heart rate borrow it from the music project's all-day samples (read only)." : "the music project's database was not found, so only heart rate inside workout files is used."}</li>`);
+  $("#sources").innerHTML = items.join("");
+}
+
+// ---------- types, colors
+let TYPE_ORDER = [];
+function computeTypes() {
+  const count = {};
+  DATA.workouts.forEach(w => count[w.type] = (count[w.type] || 0) + w.duration_s);
+  const sorted = Object.keys(count).sort((a, b) => count[b] - count[a]);
+  TYPE_ORDER = sorted.slice(0, SLOTS.length);
+  typeColor = {};
+  TYPE_ORDER.forEach((t, i) => typeColor[t] = SLOTS[i]);   // fixed by overall rank, so filters never repaint
+  if (sorted.length > SLOTS.length) { TYPE_ORDER.push("Other"); typeColor.Other = "--other"; }
+  const sel = $("#type"); sel.innerHTML = '<option value="">All types</option>' + sorted.map(t => `<option>${esc(t)}</option>`).join("");
+  sel.value = state.type;
+}
+const groupOf = t => typeColor[t] ? t : "Other";
+const typeOrder = () => TYPE_ORDER;
+
+function renderAll() {
+  const ws = filtered();
+  renderKpis(ws); renderWeekly(ws); renderTypes(); renderDurations(ws); renderZones(ws);
+  renderMap(ws); renderTable(ws); renderDetail();
+}
+
+async function load() {
+  const r = await fetch("/api/data"); DATA = await r.json();
+  const real = DATA.workouts.length && !DATA.demo;
+  const banner = $("#banner");
+  if (DATA.demo) {
+    banner.hidden = false;
+    banner.innerHTML = DATA.empty_real
+      ? "<b>Demo data.</b> No workouts have been imported yet, so this board shows made-up workouts around a sample park. The checklist at the bottom says what to switch on. Real data replaces the demo automatically."
+      : "<b>Demo mode.</b> Started with <code>fitness.py demo</code>: everything here is made up.";
+  } else banner.hidden = true;
+  const first = DATA.workouts[0], last = DATA.workouts[DATA.workouts.length - 1];
+  $("#headline").textContent = DATA.workouts.length
+    ? `${DATA.workouts.length} workouts${DATA.demo ? " (demo)" : ""}, ${fmtDate(first.start)} to ${fmtDate(last.start)}. Private: served from this computer only.`
+    : "No workouts yet.";
+  if (!$("#maxhr").value) {
+    const saved = localStorage.getItem("fitness.maxhr");
+    let def = 190;
+    if (DATA.birth_date) { const age = (Date.now() - new Date(DATA.birth_date)) / (365.25 * 864e5); if (age > 10 && age < 100) def = Math.round(220 - age); }
+    $("#maxhr").value = saved || def;
+  }
+  computeTypes();
+  renderSources();
+  renderAll();
+}
+
+// ---------- wiring
+document.querySelectorAll("#range button").forEach(b => b.addEventListener("click", () => {
+  document.querySelectorAll("#range button").forEach(x => x.setAttribute("aria-pressed", x === b));
+  state.days = +b.dataset.days; lastFitKey = ""; renderAll();
+}));
+$("#type").addEventListener("change", e => { state.type = e.target.value; lastFitKey = ""; renderAll(); });
+$("#maxhr").addEventListener("change", () => { localStorage.setItem("fitness.maxhr", $("#maxhr").value); renderAll(); });
+document.querySelectorAll("#table th").forEach(th => th.addEventListener("click", () => {
+  const k = th.dataset.k; state.sortDir = state.sortK === k ? -state.sortDir : (k === "start" || k === "type" ? 1 : -1); state.sortK = k; renderTable(filtered());
+}));
+$("#rescan").addEventListener("click", async () => {
+  const b = $("#rescan"); b.disabled = true; b.textContent = "Checking…";
+  try {
+    const r = await (await fetch("/api/import", {method: "POST"})).json();
+    b.textContent = r.files ? `Imported ${r.files} file${r.files === 1 ? "" : "s"}` : "No new files";
+    await load();
+  } catch (e) { b.textContent = "Check failed (is fitness.py running?)"; }
+  setTimeout(() => { b.textContent = "Check for new data"; b.disabled = false; }, 2500);
+});
+let rt; addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(() => DATA && renderAll(), 150); });
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => DATA && renderAll());
+
+initMap();
+load().catch(e => { $("#headline").textContent = "Could not load data: " + e; });
+</script>
+</body>
+</html>

@@ -1,0 +1,4 @@
+# Personal health data never goes into git.
+data/
+inbox/*
+!inbox/README.txt
