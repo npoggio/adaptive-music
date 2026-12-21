@@ -28,6 +28,7 @@ Reload the page to pick up new plays.
 | Obsessions | Your 10 most intense songs as ridges: when each took over and how fast it faded. |
 | Weekly rhythm | Weekday × hour heatmap of listening time, or of skip rate. |
 | Mood clock | Check-ins by time of day and energy, coloured by GEMS factor (Sublime, Vital, Uneasy). A ring = "this song has a memory". |
+| Songs during workouts | Heart rate around every song that started during a workout, compared with the workout's own drift, so exercise effort isn't read as the song's effect. A timeline per workout, the average response to a new song, and a per-song table (point at a song to see its own curve). Computed by `workout_songs.py` in the repo folder, which explains the method. |
 | Exploring vs. comfort | Share of listening time on songs you heard for the first time. |
 
 The range buttons (30 days, 90 days, 1 year, all time) apply to everything.
