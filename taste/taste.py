@@ -1,0 +1,395 @@
+"""Music taste board: how what you listen to shifts over the day and over time.
+
+Every play counts here, not only the songs you checked in on. The check-ins
+are an extra layer (the mood clock).
+
+Run from the repo folder (any Python 3.10+, no pip packages needed):
+
+  python taste/taste.py              open the board on http://127.0.0.1:8790
+  python taste/taste.py demo         try it with made-up listening data
+  python taste/taste.py status       print what the board can see
+
+Where the plays come from (all read only; this script never writes to them):
+
+  1. The logger: data/listening.db, table `snapshots`. Plays are derived in
+     memory with events.derive(), the same logic events.py uses.
+  2. Spotify's Extended Streaming History. Either import it once with
+     `python pairs.py --history FOLDER` (table `history_plays`), or drop the
+     Streaming_History_Audio_*.json files (or the zip Spotify sends) into
+     taste/inbox/. Both work; duplicates are removed.
+  3. Check-ins: table `checkins` (mood clock).
+
+Where history and the logger both saw a play (same song, start within 3
+minutes) it is counted once. All times are stored in UTC; the page shows
+them in your computer's time zone.
+"""
+import argparse
+import json
+import os
+import random
+import sqlite3
+import sys
+import threading
+import webbrowser
+import zipfile
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse
+
+HERE = Path(__file__).resolve().parent          # .../adaptive-music/taste
+REPO = HERE.parent
+INBOX = HERE / "inbox"
+MUSIC_DB = REPO / "data" / "listening.db"
+PORT = int(os.environ.get("TASTE_PORT", "8790"))
+
+MIN_PLAY_S = 30          # shorter plays are kept for skip stats but not counted as "listened"
+SAME_PLAY_S = 180        # history and logger starts this close = the same play
+
+# Flags packed into each play (bit field keeps the payload small).
+SKIPPED, FROM_HISTORY, CHOSEN = 1, 2, 4
+
+
+# ------------------------------------------------------------------ reading
+
+def open_music_db():
+    """Open listening.db read only, or None if it doesn't exist yet."""
+    if not MUSIC_DB.exists():
+        return None
+    conn = sqlite3.connect(f"file:{MUSIC_DB.as_posix()}?mode=ro", uri=True, timeout=30)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def has_table(conn, name):
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE name = ?", (name,)).fetchone() is not None
+
+
+def first_artist(artists):
+    """'A, B' -> 'A'. History only knows the main artist, so use that everywhere."""
+    return (artists or "Unknown").split(", ")[0]
+
+
+def logger_plays(conn):
+    """Plays from the logger's raw snapshots, derived in memory (nothing is written)."""
+    if conn is None or not has_table(conn, "snapshots"):
+        return []
+    sys.path.insert(0, str(REPO))
+    try:
+        import events
+    except ImportError:
+        return []
+    snaps = [dict(r) for r in conn.execute("SELECT * FROM snapshots ORDER BY id")]
+    plays, current = [], None
+
+    def close(at, ms=None, skipped=False):
+        nonlocal current
+        if current:
+            if ms is None:  # stopped / logger gap: assume it played until then
+                ms = (at - current["start"]).total_seconds() * 1000
+            current["ms"] = max(0, min(ms, current["duration_ms"] or ms))
+            current["skipped"] = skipped
+            plays.append(current)
+        current = None
+
+    for e in events.derive(snaps):
+        at = datetime.fromisoformat(e["at_utc"])
+        detail = json.loads(e["detail"] or "{}")
+        kind = e["type"]
+        if kind in ("song_start", "replay"):
+            if current:  # replay of an unfinished song
+                close(at, detail.get("from_ms"))
+            current = {"start": at - timedelta(milliseconds=detail.get("progress_ms") or 0),
+                       "track_id": e["track_id"], "name": e["track_name"],
+                       "artist": first_artist(e["artists"]),
+                       "duration_ms": detail.get("duration_ms"), "history": False, "chosen": None}
+        elif kind in ("song_end", "skip") and current and e["track_id"] == current["track_id"]:
+            close(at, detail.get("progress_ms"), skipped=kind == "skip")
+        elif kind in ("stop", "gap"):
+            close(at)
+    if current:
+        close(datetime.now(timezone.utc))
+    return plays
+
+
+def history_rows_from_json(entries):
+    for e in entries:
+        uri = e.get("spotify_track_uri") or ""
+        if not uri.startswith("spotify:track:"):
+            continue  # podcasts, audiobooks
+        yield {
+            "ended_at_utc": e["ts"].replace("Z", "+00:00"), "ms_played": e.get("ms_played"),
+            "track_id": uri.split(":")[-1], "track_name": e.get("master_metadata_track_name"),
+            "artists": e.get("master_metadata_album_artist_name"),
+            "reason_start": e.get("reason_start"), "reason_end": e.get("reason_end"),
+            "skipped": e.get("skipped"),
+        }
+
+
+def inbox_history():
+    """Streaming_History_Audio_*.json files (loose or zipped) from taste/inbox/."""
+    rows = []
+    if not INBOX.is_dir():
+        return rows
+    for path in sorted(INBOX.rglob("*")):
+        if path.suffix.lower() == ".json" and path.name.startswith("Streaming_History_Audio"):
+            rows += history_rows_from_json(json.loads(path.read_text(encoding="utf-8")))
+        elif path.suffix.lower() == ".zip":
+            with zipfile.ZipFile(path) as z:
+                for name in z.namelist():
+                    if Path(name).name.startswith("Streaming_History_Audio") and name.endswith(".json"):
+                        rows += history_rows_from_json(json.loads(z.read(name).decode("utf-8")))
+    return rows
+
+
+def history_plays(conn):
+    rows = []
+    if conn is not None and has_table(conn, "history_plays"):
+        rows = [dict(r) for r in conn.execute("SELECT * FROM history_plays")]
+    rows += inbox_history()
+    seen, plays = set(), []
+    for r in rows:
+        key = (r["ended_at_utc"], r["track_id"])
+        if key in seen:
+            continue
+        seen.add(key)
+        end = datetime.fromisoformat(r["ended_at_utc"])
+        ms = r["ms_played"] or 0
+        reason = r.get("reason_start")
+        plays.append({
+            "start": end - timedelta(milliseconds=ms), "ms": ms, "track_id": r["track_id"],
+            "name": r["track_name"], "artist": first_artist(r["artists"]), "history": True,
+            # fwdbtn = you pressed next. Spotify's own 'skipped' flag is often empty.
+            "skipped": bool(r.get("skipped")) or r.get("reason_end") == "fwdbtn",
+            "chosen": None if reason is None else reason not in ("trackdone", "appload"),
+        })
+    return plays
+
+
+def merge(history, logged):
+    """History wins where both saw the same play; the logger fills the rest."""
+    by_track = {}
+    for h in history:
+        by_track.setdefault(h["track_id"], []).append(h["start"].timestamp())
+    kept = [p for p in logged
+            if not any(abs(t - p["start"].timestamp()) < SAME_PLAY_S for t in by_track.get(p["track_id"], ()))]
+    return sorted(history + kept, key=lambda p: p["start"])
+
+
+def read_checkins(conn):
+    if conn is None or not has_table(conn, "checkins"):
+        return []
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(checkins)")}
+    memory = "has_memory" if "has_memory" in cols else "NULL"
+    return [dict(r) for r in conn.execute(
+        f"SELECT COALESCE(answered_at_utc, prompted_at_utc) AS at_utc, emotion, valence, arousal, "
+        f"words, track_id, track_name, artists, {memory} AS has_memory "
+        f"FROM checkins WHERE outcome = 'answered' ORDER BY at_utc")]
+
+
+# ------------------------------------------------------------------ payload
+
+def pack(plays, checkins, demo=False):
+    """Compact JSON: plays as [start_epoch_s, seconds_played, track_index, flags]."""
+    artists, artist_ix, tracks, track_ix = [], {}, [], {}
+
+    def track(tid, name, artist):
+        key = tid or f"{name}|{artist}"
+        if key not in track_ix:
+            if artist not in artist_ix:
+                artist_ix[artist] = len(artists)
+                artists.append(artist)
+            track_ix[key] = len(tracks)
+            tracks.append([name or "Unknown", artist_ix[artist]])
+        return track_ix[key]
+
+    packed = []
+    for p in plays:
+        flags = (SKIPPED if p["skipped"] else 0) | (FROM_HISTORY if p["history"] else 0) | \
+                (CHOSEN if p.get("chosen") else 0)
+        packed.append([int(p["start"].timestamp()), round(p["ms"] / 1000),
+                       track(p["track_id"], p["name"], p["artist"]), flags])
+    moods = []
+    for c in checkins:
+        ti = track(c["track_id"], c["track_name"], first_artist(c["artists"])) if c["track_name"] else -1
+        moods.append([int(datetime.fromisoformat(c["at_utc"]).timestamp()), c["emotion"],
+                      c["valence"], c["arousal"], ti, c["words"], c["has_memory"]])
+    return {"demo": demo, "artists": artists, "tracks": tracks, "plays": packed,
+            "checkins": moods, "min_play_s": MIN_PLAY_S}
+
+
+def build_payload():
+    conn = open_music_db()
+    try:
+        logged, history = logger_plays(conn), history_plays(conn)
+        plays = merge(history, logged)
+        payload = pack(plays, read_checkins(conn))
+    finally:
+        if conn is not None:
+            conn.close()
+    payload["status"] = {"logged": len(logged), "history": len(history), "plays": len(plays),
+                         "inbox_path": str(INBOX), "db_found": MUSIC_DB.exists()}
+    return payload
+
+
+# ------------------------------------------------------------------ demo data
+# A made-up listener: calm music in the morning, upbeat in the afternoon,
+# moodier at night, and songs that become obsessions and then fade.
+
+DEMO_ARTISTS = {
+    "morning": ["Paper Lanterns", "Slow Tide", "Juniper Hall"],
+    "day": ["Neon Harbor", "The Quick Foxes", "Saltwater Radio", "Velvet Arcade"],
+    "night": ["Lowlight", "Midnight Orchard", "Glass Animals Club"],
+    "anytime": ["Marigold", "Echo Park Ensemble", "Tin Roof", "Hollow Pines", "Satellite Sun",
+                "Coastal Drive", "Amber Room", "Northern Static"],
+}
+WORDS = ["Golden", "Hours", "Paper", "Moon", "River", "Glow", "Static", "Fever", "Summer", "Signal",
+         "Drift", "Echo", "Velvet", "Waves", "Ghost", "Satellite", "Honey", "Neon", "Quiet", "Run",
+         "Afterglow", "Lights", "Ocean", "Tides", "Home", "Blue", "Wild", "Slow", "Heart", "Fire"]
+GEMS_BY_PERIOD = {
+    "morning": ["peacefulness", "tenderness", "nostalgia", "wonder"],
+    "day": ["joyful activation", "power", "joyful activation", "wonder"],
+    "night": ["nostalgia", "sadness", "tension", "transcendence", "tenderness"],
+}
+
+
+def demo_payload(days=540, seed=11):
+    rng = random.Random(seed)
+    now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    start_day = now - timedelta(days=days)
+    songs = {}  # artist -> list of (track_id, name, born_day, lifetime_days, peak weight)
+    for group in DEMO_ARTISTS.values():
+        for a in group:
+            songs[a] = []
+            for i in range(rng.randint(6, 14)):
+                name = f"{rng.choice(WORDS)} {rng.choice(WORDS)}"
+                born = rng.uniform(-200, days)
+                life = rng.uniform(20, 160)
+                songs[a].append((f"demo-{a}-{i}", name, born, life, rng.uniform(0.3, 3)))
+    # Taste drifts: each artist has a "season" when it is favoured.
+    season = {a: (rng.uniform(0, days), rng.uniform(60, 260)) for a in songs}
+
+    def period(hour):
+        return "morning" if 6 <= hour < 11 else "day" if 11 <= hour < 19 else "night"
+
+    plays, checkins = [], []
+    for d in range(days):
+        day = start_day + timedelta(days=d)
+        weekend = day.weekday() >= 5
+        sessions = rng.choice([1, 2, 2, 3, 3, 4]) + (1 if weekend else 0)
+        for _ in range(sessions):
+            local_hour = rng.choice([7, 8, 8, 9, 12, 13, 15, 16, 17, 18, 20, 21, 22, 23, 23, 0, 1])
+            t = day.replace(hour=0) + timedelta(hours=local_hour + 5, minutes=rng.randint(0, 59))
+            per = period(local_hour)
+            pool = DEMO_ARTISTS[per] + DEMO_ARTISTS["anytime"]
+            weights = []
+            for a in pool:
+                mid, width = season[a]
+                w = (2.6 if a in DEMO_ARTISTS[per] else 1.0) * (0.25 + 1.5 * max(0, 1 - abs(d - mid) / width))
+                weights.append(w)
+            for _ in range(rng.randint(4, 18)):
+                artist = rng.choices(pool, weights)[0]
+                # A song can't be played before it "comes out" (so discovery shows up).
+                alive = [(s, 0 if d < s[2] else max(0.02, s[4] * (1 - abs(d - s[2] - s[3] / 3) / s[3])))
+                         for s in songs[artist]]
+                if not any(w for _, w in alive):
+                    alive = [(s, 1) for s, _ in alive]
+                tid, name, *_ = rng.choices([s for s, _ in alive], [w for _, w in alive])[0]
+                length = rng.randint(150, 280)
+                skipped = rng.random() < (0.12 if per != "day" else 0.22)
+                ms = rng.randint(3, 60) * 1000 if skipped else length * 1000
+                plays.append({"start": t, "ms": ms, "track_id": tid, "name": name, "artist": artist,
+                              "history": d < days - 20, "skipped": skipped,
+                              "chosen": rng.random() < 0.3})
+                t += timedelta(milliseconds=ms + rng.randint(0, 4000))
+            if d > days - 40 and rng.random() < 0.6:
+                emo = rng.choice(GEMS_BY_PERIOD[per])
+                val = {"sadness": -1, "tension": -1}.get(emo, rng.choice([0, 1, 2]))
+                aro = {"morning": rng.choice([-2, -1, 0]), "day": rng.choice([0, 1, 2]),
+                       "night": rng.choice([-1, 0, 1])}[per]
+                p = plays[-1]
+                checkins.append({"at_utc": t.isoformat(), "emotion": emo, "valence": val, "arousal": aro,
+                                 "words": None, "track_id": p["track_id"], "track_name": p["name"],
+                                 "artists": p["artist"], "has_memory": 1 if rng.random() < 0.15 else None})
+    payload = pack(sorted(plays, key=lambda p: p["start"]), checkins, demo=True)
+    payload["status"] = {"inbox_path": str(INBOX)}
+    return payload
+
+
+# ------------------------------------------------------------------ web server
+
+class Handler(BaseHTTPRequestHandler):
+    demo_only = False
+    lock = threading.Lock()
+
+    def _send(self, code, body, ctype):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        path = urlparse(self.path).path
+        if path in ("/", "/index.html"):
+            return self._send(200, (HERE / "board.html").read_bytes(), "text/html; charset=utf-8")
+        if path == "/api/data":
+            with self.lock:
+                payload = demo_payload() if self.demo_only else build_payload()
+            if not self.demo_only and not payload["plays"]:
+                demo = demo_payload()
+                demo["status"] = payload["status"]
+                demo["empty_real"] = True
+                payload = demo
+            body = json.dumps(payload, separators=(",", ":")).encode()
+            return self._send(200, body, "application/json")
+        self._send(404, b"not found", "text/plain")
+
+    def log_message(self, fmt, *args):
+        pass  # keep the console quiet
+
+
+def serve(demo_only=False, open_browser=True):
+    Handler.demo_only = demo_only
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)  # this computer only
+    except OSError as e:
+        print(f"Port {PORT} is busy ({e}). Is the board already open? Try http://127.0.0.1:{PORT}")
+        return
+    url = f"http://127.0.0.1:{PORT}/"
+    print(f"Music taste board: {url}   (Ctrl+C to stop)")
+    if open_browser:
+        threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("Stopped.")
+
+
+def print_status():
+    p = build_payload()
+    s = p["status"]
+    print(f"Database: {MUSIC_DB} ({'found' if s['db_found'] else 'not found'})")
+    print(f"Plays from the logger: {s['logged']}")
+    print(f"Plays from Spotify's extended history: {s['history']}  (inbox: {s['inbox_path']})")
+    print(f"Plays on the board after removing duplicates: {s['plays']}")
+    if p["plays"]:
+        first = datetime.fromtimestamp(p["plays"][0][0]).strftime("%Y-%m-%d")
+        last = datetime.fromtimestamp(p["plays"][-1][0]).strftime("%Y-%m-%d")
+        print(f"From {first} to {last}, {len(p['artists'])} artists, {len(p['tracks'])} songs")
+    print(f"Answered check-ins: {len(p['checkins'])}")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("command", nargs="?", default="serve", choices=["serve", "status", "demo"])
+    ap.add_argument("--no-browser", action="store_true")
+    args = ap.parse_args()
+    if args.command == "status":
+        return print_status()
+    serve(demo_only=args.command == "demo", open_browser=not args.no_browser)
+
+
+if __name__ == "__main__":
+    main()
