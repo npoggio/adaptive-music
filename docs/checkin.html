@@ -40,11 +40,16 @@
   #done .big { font-size:56px; }
   #status { color:var(--muted); margin-top:8px; }
   .err { color:var(--bad); }
+  .wide { width:100%; }
+  .step { color:var(--muted); margin:0; font-size:14px; }
+  #next { margin-top:24px; min-height:52px; padding:0 28px; border-radius:14px; border:0;
+          background:var(--pick); color:var(--pick-ink); font:inherit; font-weight:600; display:none; }
 </style>
 </head>
 <body>
 <main id="form">
-  <h1>How does this music make you feel?</h1>
+  <p id="step" class="step"></p>
+  <h1 id="question">How does this music make you feel?</h1>
   <p id="song">…</p>
 
   <h2>Feeling <span style="text-transform:none;letter-spacing:0">(pick one)</span></h2>
@@ -60,12 +65,18 @@
 
   <h2>A word or two (optional)</h2>
   <input id="words" autocomplete="off" autocapitalize="none" enterkeyhint="done">
+
+  <h2>Memory</h2>
+  <button class="opt wide" id="memory" type="button" aria-pressed="false">🕰 This song has a memory for me</button>
+  <input id="memoryNote" placeholder="optional, e.g. summer 2019, road trip" autocomplete="off"
+         autocapitalize="none" enterkeyhint="done" style="margin-top:8px">
 </main>
 
 <section id="done">
   <div class="big" id="doneIcon">✓</div>
   <h1 id="doneTitle">Saved</h1>
   <p id="status"></p>
+  <button id="next" type="button">Next song →</button>
 </section>
 
 <div class="bar" id="bar">
@@ -74,20 +85,36 @@
 </div>
 
 <script>
-// Everything comes from the link in the notification:
-//   #t=<ntfy topic>&c=<check-in id>&s=<song text>&n=<ntfy server>
-// Answers go to <topic>-reply on ntfy; the laptop confirms on <topic>-ack.
+// Opened from a check-in notification. Everything comes from the link:
+//   #c=<check-in id>&s=<song text>&k=<key>&api=/answer
+// The page is served by phone_checkin.py on the laptop and posts the answer
+// straight back to it, which replies once it's stored.
+// Evening review: &next=<id>,<id> lists the songs still to rate after this one.
 const p = new URLSearchParams(location.hash.slice(1));
-const topic = p.get("t"), cid = Number(p.get("c")), song = p.get("s") || "";
-const server = (p.get("n") || "https://ntfy.sh").replace(/\/$/, "");
+const cid = Number(p.get("c")), song = p.get("s") || "", key = p.get("k"), api = p.get("api");
+const nextIds = (p.get("next") || "").split(",").filter(Boolean);
 
 // GEMS feelings, in the order of their three higher-order factors:
 // Sublimity, Vitality, Unease.
 const GEMS = ["wonder", "transcendence", "tenderness", "nostalgia", "peacefulness",
               "power", "joyful activation", "tension", "sadness"];
-const answer = { emotion: null, valence: null, arousal: null };
+const answer = { emotion: null, valence: null, arousal: null, has_memory: null };
 
 document.getElementById("song").textContent = song || "the music right now";
+// Ask the laptop for the song and whether this is a review (also used for
+// the 2nd and 3rd review songs, whose names aren't in the link).
+fetch(`/info?c=${cid}&k=${encodeURIComponent(key || "")}`).then(r => r.ok ? r.json() : null).then(info => {
+  if (!info) return;
+  document.getElementById("song").textContent = info.song;
+  if (info.source === "review") {
+    const played = info.played_at_utc ? new Date(info.played_at_utc) : null;
+    document.getElementById("question").textContent = "How did this song make you feel?";
+    const total = (Number(p.get("total")) || nextIds.length + 1);
+    const pos = total - nextIds.length;
+    document.getElementById("step").textContent = `Evening review · song ${pos} of ${total}` +
+      (played ? ` · played ${played.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})}` : "");
+  }
+}).catch(() => {});
 
 function group(containerId, key, values, label) {
   const box = document.getElementById(containerId);
@@ -110,9 +137,20 @@ group("valence", "valence", [-2, -1, 0, 1, 2], v => (v > 0 ? "+" : "") + v);
 group("arousal", "arousal", [-2, -1, 0, 1, 2], v => (v > 0 ? "+" : "") + v);
 
 const words = document.getElementById("words");
+const memoryNote = document.getElementById("memoryNote");
+const memoryBtn = document.getElementById("memory");
+memoryBtn.addEventListener("click", () => {
+  answer.has_memory = answer.has_memory ? null : 1;
+  memoryBtn.setAttribute("aria-pressed", String(!!answer.has_memory));
+  update();
+});
+memoryNote.addEventListener("input", () => {
+  if (memoryNote.value.trim() && !answer.has_memory) memoryBtn.click(); else update();
+});
 const save = document.getElementById("save");
 function update() {
-  save.disabled = !(answer.emotion || answer.valence !== null || answer.arousal !== null || words.value.trim());
+  save.disabled = !(answer.emotion || answer.valence !== null || answer.arousal !== null ||
+                    answer.has_memory || words.value.trim() || memoryNote.value.trim());
 }
 words.addEventListener("input", update);
 
@@ -126,39 +164,23 @@ function showDone(icon, title, status, isError) {
   s.textContent = status; s.className = isError ? "err" : "";
 }
 
-async function waitForAck(since) {
-  // Poll the ack topic for up to ~20s for the laptop's "saved" message.
-  for (let i = 0; i < 10; i++) {
-    await new Promise(r => setTimeout(r, 2000));
-    try {
-      const r = await fetch(`${server}/${topic}-ack/json?poll=1&since=${since}`);
-      const lines = (await r.text()).trim().split("\n").filter(Boolean).map(l => JSON.parse(l));
-      if (lines.some(m => m.event === "message" && m.message === `saved ${cid}`)) return true;
-    } catch (e) { /* keep trying */ }
-  }
-  return false;
-}
-
 async function send(outcome) {
-  if (!topic || !cid) { showDone("!", "Broken link", "Open this page from a check-in notification.", true); return; }
-  save.disabled = true; save.textContent = "Sending…";
-  const body = JSON.stringify({ cid, outcome, ...answer, words: words.value.trim() || null });
-  const since = Math.floor(Date.now() / 1000) - 1;
+  if (!cid || !key || !api) { showDone("!", "Broken link", "Open this page from a check-in notification.", true); return; }
+  save.disabled = true; save.textContent = "Saving…";
+  const body = JSON.stringify({ cid, key, outcome, ...answer, words: words.value.trim() || null,
+                                memory_note: memoryNote.value.trim() || null });
   try {
-    const r = await fetch(`${server}/${topic}-reply`, { method: "POST", body });
-    if (!r.ok) throw new Error("HTTP " + r.status);
+    const r = await fetch(api, { method: "POST", body, headers: { "Content-Type": "application/json" } });
+    if (!r.ok) throw new Error(r.status === 403 ? "wrong key" : "HTTP " + r.status);
   } catch (e) {
     save.textContent = "Save"; update();
-    alertBox("Couldn't send (" + e.message + "). Check your connection and try again.");
+    alertBox("Couldn't save (" + e.message + "). Is your laptop awake and on this Wi-Fi? Try again.");
     return;
   }
-  if (outcome === "dismissed") { showDone("👋", "Skipped", "No problem."); return; }
-  showDone("✓", "Sent", "Waiting for your laptop to confirm…");
-  const ok = await waitForAck(since);
-  document.getElementById("status").textContent = ok
-    ? "Saved on your laptop. You can close this."
-    : "Your laptop didn't answer (asleep or off?). Your answer is kept for 12 hours and saved when it's back.";
-  if (ok) document.getElementById("doneTitle").textContent = "Saved";
+  const more = nextIds.length > 0;
+  if (outcome === "dismissed") showDone("👋", "Skipped", more ? "" : "No problem.");
+  else showDone("✓", "Saved", more ? "" : "Stored on your laptop. You can close this.");
+  if (more) document.getElementById("next").style.display = "inline-block";
 }
 
 function alertBox(text) {
@@ -170,6 +192,14 @@ function alertBox(text) {
   el.textContent = text;
 }
 
+document.getElementById("next").addEventListener("click", () => {
+  const q = new URLSearchParams(p);
+  q.set("c", nextIds[0]); q.delete("s");
+  q.set("total", String(Number(p.get("total")) || nextIds.length + 1));
+  if (nextIds.length > 1) q.set("next", nextIds.slice(1).join(",")); else q.delete("next");
+  location.hash = q.toString();
+  location.reload();
+});
 save.addEventListener("click", () => send("answered"));
 document.getElementById("skip").addEventListener("click", () => send("dismissed"));
 words.addEventListener("keydown", e => { if (e.key === "Enter" && !save.disabled) send("answered"); });

@@ -8,7 +8,8 @@
 The scheduler only prompts when all of these are true:
   - a song is playing (according to the logger) and has played for 30s+,
   - you used the PC in the last 2 minutes (so you're there to see it),
-  - it's within ACTIVE_HOURS, not paused, and under MAX_PER_DAY today,
+  - it's within ACTIVE_HOURS (your computer's local time), not paused, and
+    under MAX_PER_DAY today,
   - at least MIN_GAP minutes since the last prompt. The exact wait is random,
     so prompts don't land at predictable times.
 
@@ -27,8 +28,8 @@ from common import DATA, connect_db, parse_utc, setup_logging, single_instance, 
 
 # --- Settings you may want to tweak ---------------------------------------
 ACTIVE_HOURS = (9, 23)        # local time, prompts only between 09:00 and 23:00
-MAX_PER_DAY = 5
-MIN_GAP_MIN, MAX_GAP_MIN = 60, 180   # random wait between prompts
+MAX_PER_DAY = 8
+MIN_GAP_MIN, MAX_GAP_MIN = 40, 110   # random wait between prompts (about 6-8 a day)
 MIN_SONG_PROGRESS_MS = 30_000        # let the song play a bit first
 IDLE_LIMIT_S = 120                   # you must have used the PC this recently
 TIMEOUT_S = 90                       # popup closes itself after this
@@ -73,6 +74,9 @@ CONTEXT_COLUMNS = {
     "snapshot_at_utc": "TEXT",      # when the song info was read
     "utc_offset_min": "INTEGER",    # your time zone at that moment, for local-time analysis
     "coarse_at_utc": "TEXT", "emotion_at_utc": "TEXT", "valence_at_utc": "TEXT",
+    "has_memory": "INTEGER",        # 1 = "this song has a memory for me"
+    "memory_note": "TEXT",          # optional, e.g. "summer 2019"
+    "played_at_utc": "TEXT",        # evening review: when the song was played
 }
 # Snapshot columns copied into the check-in row.
 TRACK_FIELDS = ["track_id", "track_name", "artists", "progress_ms", "artist_ids", "album_id",
@@ -167,7 +171,8 @@ def ask(track):
     """Show the popup and return a dict with the answer (outcome etc.)."""
     import tkinter as tk
 
-    result = {"outcome": "timeout", "emotion": None, "valence": None, "arousal": None}
+    result = {"outcome": "timeout", "emotion": None, "valence": None, "arousal": None,
+              "has_memory": None}
     root = tk.Tk()
     root.title("Check-in")
     root.attributes("-topmost", True)
@@ -175,14 +180,16 @@ def ask(track):
     root.configure(padx=12, pady=10)
 
     def has_answer():
-        return any(result[k] is not None for k in ("emotion", "valence", "arousal")) \
-            or bool(entry.get().strip())
+        return any(result[k] is not None for k in ("emotion", "valence", "arousal", "has_memory")) \
+            or bool(entry.get().strip()) or bool(memory_entry.get().strip())
 
     def finish(outcome):
         if outcome == "answered" and not has_answer():
             return  # nothing picked yet; keep the window open
         words = entry.get().strip() or None
-        result.update(outcome=outcome, answered_at_utc=utc_now(), words=words)
+        note = memory_entry.get().strip() or None
+        result.update(outcome=outcome, answered_at_utc=utc_now(), words=words,
+                      memory_note=note, has_memory=1 if (result["has_memory"] or note) else None)
         root.destroy()
 
     def toggle_group(buttons, key):
@@ -233,6 +240,14 @@ def ask(track):
     entry = tk.Entry(entry_row)
     entry.pack(side="left", fill="x", expand=True, padx=4)
 
+    memory_row = tk.Frame(root)
+    memory_row.pack(fill="x", pady=(6, 0))
+    memory_button = tk.Button(memory_row, text="This song has a memory")
+    memory_button.pack(side="left")
+    tk.Label(memory_row, text="note:").pack(side="left", padx=(6, 0))
+    memory_entry = tk.Entry(memory_row)
+    memory_entry.pack(side="left", fill="x", expand=True, padx=4)
+
     bottom = tk.Frame(root)
     bottom.pack(fill="x", pady=(8, 0))
     tk.Button(bottom, text="Not now", command=lambda: finish("dismissed")).pack(side="left")
@@ -245,7 +260,9 @@ def ask(track):
     toggle_group(emotion_buttons, "emotion")
     toggle_group(mood_buttons, "valence")
     toggle_group(energy_buttons, "arousal")
-    entry.bind("<KeyRelease>", lambda e: save.configure(state="normal" if has_answer() else "disabled"))
+    toggle_group({1: memory_button}, "has_memory")
+    for e in (entry, memory_entry):
+        e.bind("<KeyRelease>", lambda _: save.configure(state="normal" if has_answer() else "disabled"))
     root.bind("<Return>", lambda e: finish("answered"))
     root.protocol("WM_DELETE_WINDOW", lambda: finish("dismissed"))
 
@@ -272,7 +289,8 @@ def run_checkin(conn, track, source):
         answered_at_utc=answer.get("answered_at_utc") if answered else None,
         source=source, outcome=answer["outcome"], emotion=answer.get("emotion"),
         words=answer.get("words"), valence=answer.get("valence"),
-        arousal=answer.get("arousal"), **context,
+        arousal=answer.get("arousal"), has_memory=answer.get("has_memory"),
+        memory_note=answer.get("memory_note"), **context,
     )
     return answer
 
@@ -290,6 +308,13 @@ def ready_to_prompt(conn, need_pc=True):
         return None, "outside active hours"
     if paused_until():
         return None, "paused"
+    try:  # context.py: no check-ins while driving, biking or running
+        from context import moving_now
+        moving = moving_now(conn)
+    except Exception:
+        moving = None  # no context data yet: never block check-ins because of it
+    if moving:
+        return None, f"you're {moving}"
     if prompts_today(conn) >= MAX_PER_DAY:
         return None, "daily limit reached"
     track = now_playing(conn)

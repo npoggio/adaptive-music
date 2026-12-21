@@ -3,43 +3,52 @@
   python phone_checkin.py          run: random check-ins + record the answers
   python phone_checkin.py --now    send one check-in right now
   python phone_checkin.py --test   send a plain test notification
+  python phone_checkin.py --review send today's evening review now
 
 How a check-in works
-  The notification has two ways to answer:
-  - Tap it: a one-screen page opens (docs/checkin.html, hosted on GitHub
-    Pages) with all nine GEMS feelings, mood, energy and a word or two.
-    Press Save and the page confirms once this script has stored it.
-  - Quick answer (long-press on iPhone, or on the Apple Watch): three
-    buttons, one per GEMS higher-order factor: Sublime, Vital, Uneasy.
-    You get a "Saved" notification back; tap it to add details.
+  Tap the notification: a one-screen page opens (docs/checkin.html, served by this
+    script on your home network, port 8770) with all nine GEMS feelings,
+    mood, energy and a word or two. Save confirms once it is stored.
+    Works when the phone is on the same Wi-Fi as this computer (or anywhere
+    with Tailscale: set CHECKIN_HOST in .env to the computer's Tailscale name).
+  (The quick buttons per GEMS factor were removed at Nico's request; the
+  code that handles them is kept for old notifications.)
 
-  Answers travel through ntfy (<topic>-reply), so no port forwarding is
-  needed. If this script is not running (laptop asleep), ntfy keeps answers
-  for 12 hours and they are stored when it starts again.
+  The page sends answers straight to this script. The ntfy reply topic
+  (<topic>-reply) is only used for commands like "pause 3"; ntfy keeps those
+  for 12 hours if this script is not running.
+
+  Evening review: at 21:30 a notification lists up to 3 songs from today
+  (replayed or finished ones, not already checked in); tap it to rate them
+  one after another.
+
+  Each answer can also mark "this song has a memory", with an optional note.
 
   Ignore a check-in and it times out. iPhone Focus modes silence it.
   Pausing from the phone: send "pause 3" (hours), "resume" or "now" to the
   reply topic, e.g. with an iPhone Shortcut (see README).
 
 Settings come from .env: NTFY_TOPIC (required, keep it unguessable),
-optionally NTFY_SERVER (default https://ntfy.sh) and CHECKIN_PAGE.
+optionally NTFY_SERVER (default https://ntfy.sh), CHECKIN_HOST and CHECKIN_PORT.
 """
 import argparse
 import json
 import os
 import queue
+import socket
 import random
 import threading
 import time
 from datetime import datetime, timedelta, timezone
 
-from urllib.parse import quote, urlencode
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, quote, urlencode
 
 import requests
 from dotenv import load_dotenv
 
 from checkin import (MAX_GAP_MIN, MIN_GAP_MIN, PAUSE_FILE, ensure_schema, insert_checkin,
-                     now_playing, ready_to_prompt, set_pause, track_context)
+                     now_playing, paused_until, ready_to_prompt, set_pause, track_context)
 from common import ROOT, connect_db, setup_logging, single_instance, utc_now
 
 ANSWER_WINDOW_MIN = 20  # unanswered after this long = timeout
@@ -52,14 +61,25 @@ FACTORS = {
     "Vital": ("vitality", ["power", "joyful activation"]),
     "Uneasy": ("unease", ["tension", "sadness"]),
 }
-ANSWER_FIELDS = ("emotion", "valence", "arousal", "words")
+ANSWER_FIELDS = ("emotion", "valence", "arousal", "words", "has_memory", "memory_note")
+
+# Evening review: a few songs from today, rated one after another.
+REVIEW_AT = (21, 30)      # local time
+REVIEW_SONGS = 3
+REVIEW_WINDOW_H = 3       # review songs can be answered for this long
+REVIEW_FILE = ROOT / "data" / "review_last_date.txt"
 
 load_dotenv(ROOT / ".env")
 SERVER = os.environ.get("NTFY_SERVER", "https://ntfy.sh").rstrip("/")
 TOPIC = os.environ.get("NTFY_TOPIC", "")
 REPLY_TOPIC = f"{TOPIC}-reply"
 ACK_TOPIC = f"{TOPIC}-ack"
-PAGE = os.environ.get("CHECKIN_PAGE", "https://npoggio.github.io/adaptive-music/checkin.html")
+# The check-in page is served by this script on your home network.
+# (ntfy.sh refuses messages sent from web pages, so the page can't answer
+# through ntfy; it talks to this script directly instead.)
+PAGE_PORT = int(os.environ.get("CHECKIN_PORT", "8770"))
+PAGE_HOST = os.environ.get("CHECKIN_HOST", "")  # e.g. a Tailscale name; default: this PC's LAN IP
+PAGE_FILE = ROOT / "docs" / "checkin.html"
 LAST_ID_FILE = ROOT / "data" / "ntfy_last_reply_id.txt"
 
 log = setup_logging("phone_checkin")
@@ -69,6 +89,8 @@ log = setup_logging("phone_checkin")
 
 def publish(title, message, buttons=(), tags=("musical_note",), click=None,
             topic=None, priority=3):
+    # ntfy priorities on iPhone: 1-2 arrive silently (no banner), 3 is a normal
+    # notification, 4 is "Time Sensitive" (shows even with a notification summary).
     payload = {"topic": topic or TOPIC, "title": title, "message": message,
                "tags": list(tags), "actions": list(buttons), "priority": priority}
     if click:
@@ -77,16 +99,89 @@ def publish(title, message, buttons=(), tags=("musical_note",), click=None,
     r.raise_for_status()
 
 
-def page_link(cid, song):
+def lan_ip():
+    """This computer's address on the local network (e.g. 192.168.1.23)."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        try:
+            sock.connect(("192.0.2.1", 80))  # no packet is sent; just picks the route
+            return sock.getsockname()[0]
+        except OSError:
+            return "127.0.0.1"
+
+
+def page_link(cid, song, next_ids=()):
     """Link that opens the check-in page for this check-in.
 
-    Everything is in the #fragment, which browsers never send to the web
-    server, so GitHub never sees your topic or songs.
+    The key (your topic name) lives in the #fragment: it is never sent over
+    the network when the page loads, only with your answer, so other devices
+    on the Wi-Fi can't fake answers.
     """
-    params = {"t": TOPIC, "c": cid, "s": song}
-    if SERVER != "https://ntfy.sh":
-        params["n"] = SERVER
-    return f"{PAGE}#{urlencode(params, quote_via=quote)}"
+    host = PAGE_HOST or lan_ip()
+    params = {"c": cid, "s": song, "k": TOPIC, "api": "/answer"}
+    if next_ids:
+        params["next"] = ",".join(str(i) for i in next_ids)
+    return f"http://{host}:{PAGE_PORT}/checkin.html#{urlencode(params, quote_via=quote)}"
+
+
+class PageHandler(BaseHTTPRequestHandler):
+    """Serves the check-in page and receives its answers."""
+
+    def log_message(self, fmt, *args):
+        pass  # keep the log for answers, not every page load
+
+    def _send(self, code, body, ctype="application/json"):
+        data = body.encode() if isinstance(body, str) else body
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        path, _, query = self.path.partition("?")
+        if path in ("/", "/checkin.html"):
+            self._send(200, PAGE_FILE.read_bytes(), "text/html; charset=utf-8")
+        elif path == "/info":
+            # Song text for a check-in, used when stepping through the evening review.
+            q = parse_qs(query)
+            if q.get("k", [""])[0] != TOPIC:
+                return self._send(403, '{"error": "wrong key"}')
+            conn = connect_db()
+            try:
+                row = conn.execute("SELECT * FROM checkins WHERE id=?",
+                                   (int(q.get("c", ["0"])[0]),)).fetchone()
+            finally:
+                conn.close()
+            if row is None:
+                return self._send(404, '{"error": "unknown check-in"}')
+            info = {"song": song_text(dict(row)), "source": row["source"],
+                    "played_at_utc": row["played_at_utc"]}
+            self._send(200, json.dumps(info))
+        else:
+            self._send(404, '{"error": "not found"}')
+
+    def do_POST(self):
+        if self.path != "/answer":
+            return self._send(404, '{"error": "not found"}')
+        try:
+            data = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+        except ValueError:
+            return self._send(400, '{"error": "bad json"}')
+        if data.get("key") != TOPIC:
+            return self._send(403, '{"error": "wrong key"}')
+        conn = connect_db()
+        try:
+            ok = handle_page_answer(conn, data, ack=False)
+        finally:
+            conn.close()
+        self._send(200 if ok else 404, json.dumps({"saved": ok}))
+
+
+def serve_page():
+    server = ThreadingHTTPServer(("0.0.0.0", PAGE_PORT), PageHandler)
+    log.info("Check-in page at http://%s:%s/checkin.html", PAGE_HOST or lan_ip(), PAGE_PORT)
+    server.serve_forever()
 
 
 def button(label, body):
@@ -133,9 +228,8 @@ def start_checkin(conn, track, source):
     cid = insert_checkin(conn, prompted_at_utc=utc_now(), source=source, outcome="pending",
                          **track_context(track))
     song = song_text(track)
-    publish("How does this music feel?", f"{song}\nTap to answer, or hold for quick buttons.",
-            [button(label, f"cid={cid} coarse={factor}") for label, (factor, _) in FACTORS.items()],
-            click=page_link(cid, song))
+    publish("How does this music feel?", f"{song}\nTap to answer.",
+            click=page_link(cid, song), priority=4)
     log.info("Check-in %s sent (%s).", cid, source)
     return cid
 
@@ -169,7 +263,8 @@ def handle_reply(conn, body):
         return "now"
 
     if text.startswith("{"):
-        return handle_page_answer(conn, json.loads(body))
+        handle_page_answer(conn, json.loads(body))
+        return None
 
     v = parse(body)
     if "cid" not in v or "coarse" not in v:
@@ -192,15 +287,17 @@ def handle_reply(conn, body):
     return None
 
 
-def handle_page_answer(conn, data):
-    """Store an answer from the check-in page and confirm it on the ack topic."""
+def handle_page_answer(conn, data, ack=True):
+    """Store an answer from the check-in page. Returns True if stored."""
     cid = int(data["cid"])
     if conn.execute("SELECT 1 FROM checkins WHERE id=?", (cid,)).fetchone() is None:
         log.info("Answer for unknown check-in %s ignored.", cid)
-        return None
+        return False
     now = utc_now()
     outcome = "dismissed" if data.get("outcome") == "dismissed" else "answered"
     values = {k: data.get(k) for k in ANSWER_FIELDS if data.get(k) not in (None, "")}
+    if values.get("memory_note"):
+        values["has_memory"] = 1
     sets = ", ".join(f"{k}=:{k}" for k in values)
     conn.execute(
         f"UPDATE checkins SET {sets + ', ' if sets else ''}outcome=:outcome,"
@@ -212,23 +309,86 @@ def handle_page_answer(conn, data):
          "has_emotion": "emotion" in values, "has_valence": "valence" in values},
     )
     conn.commit()
-    publish("ack", f"saved {cid}", topic=ACK_TOPIC, tags=())
+    if ack:
+        publish("ack", f"saved {cid}", topic=ACK_TOPIC, tags=())
     log.info("Check-in %s from page: %s %s", cid, outcome, values)
-    return None
+    return True
+
+
+def pick_review_songs(conn, n=REVIEW_SONGS):
+    """Choose today's songs worth a second look.
+
+    Order of preference: songs you replayed, then songs you played to the
+    end more than once, then other songs you finished. Songs that already
+    got a check-in today are left out.
+    """
+    import events
+    events.rebuild(conn)
+    midnight = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+    since = midnight.astimezone(timezone.utc).isoformat()
+    rows = conn.execute(
+        """
+        SELECT track_id, MAX(track_name) AS track_name, MAX(artists) AS artists,
+               SUM(type = 'replay') AS replays, SUM(type = 'song_end') AS finished,
+               MAX(CASE WHEN type = 'song_start' THEN at_utc END) AS last_played
+        FROM events
+        WHERE at_utc >= ? AND track_id IS NOT NULL
+          AND track_id NOT IN (SELECT track_id FROM checkins
+                               WHERE prompted_at_utc >= ? AND track_id IS NOT NULL)
+        GROUP BY track_id
+        HAVING finished > 0 OR replays > 0
+        ORDER BY replays DESC, finished DESC, RANDOM()
+        LIMIT ?
+        """, (since, since, n)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def maybe_start_review(conn):
+    """Once a day after REVIEW_AT: send the evening review, if there's anything to review."""
+    now = datetime.now()
+    today = now.date().isoformat()
+    if (now.hour, now.minute) < REVIEW_AT or paused_until():
+        return
+    try:
+        if REVIEW_FILE.read_text().strip() == today:
+            return
+    except FileNotFoundError:
+        pass
+    REVIEW_FILE.write_text(today)
+    songs = pick_review_songs(conn)
+    if not songs:
+        log.info("Evening review: no songs to review today.")
+        return
+    ids = [insert_checkin(conn, prompted_at_utc=utc_now(), source="review", outcome="pending",
+                          track_id=s["track_id"], track_name=s["track_name"],
+                          artists=s["artists"], played_at_utc=s["last_played"],
+                          utc_offset_min=track_context(None)["utc_offset_min"])
+           for s in songs]
+    first = songs[0]
+    names = ", ".join(s["track_name"] for s in songs)
+    publish(f"Evening review: {len(songs)} song{'s' if len(songs) > 1 else ''}",
+            f"{names}\nTap to rate them (home Wi-Fi). Takes under a minute.",
+            tags=("crescent_moon",), click=page_link(ids[0], song_text(first), ids[1:]),
+            priority=4)
+    log.info("Evening review sent: %s", ids)
 
 
 def expire_pending(conn):
     """Close check-ins nobody finished. A first tap alone still counts as an answer."""
-    cutoff = (datetime.now(timezone.utc) - timedelta(minutes=ANSWER_WINDOW_MIN)).isoformat()
+    now = datetime.now(timezone.utc)
+    cutoff = (now - timedelta(minutes=ANSWER_WINDOW_MIN)).isoformat()
+    review_cutoff = (now - timedelta(hours=REVIEW_WINDOW_H)).isoformat()
     conn.execute("UPDATE checkins SET outcome='answered' WHERE outcome='pending'"
                  " AND coarse IS NOT NULL AND prompted_at_utc < ?", (cutoff,))
-    conn.execute("UPDATE checkins SET outcome='timeout' WHERE outcome='pending'"
-                 " AND prompted_at_utc < ?", (cutoff,))
+    conn.execute("UPDATE checkins SET outcome='timeout' WHERE outcome='pending' AND"
+                 " ((source != 'review' AND prompted_at_utc < ?) OR prompted_at_utc < ?)",
+                 (cutoff, review_cutoff))
     conn.commit()
 
 
 def has_pending(conn):
-    return conn.execute("SELECT 1 FROM checkins WHERE outcome='pending' LIMIT 1").fetchone()
+    return conn.execute("SELECT 1 FROM checkins WHERE outcome='pending'"
+                        " AND source != 'review' LIMIT 1").fetchone()
 
 
 # --- Main loop ---------------------------------------------------------------
@@ -242,6 +402,7 @@ def run():
     ensure_schema(conn)
     replies, stop = queue.Queue(), threading.Event()
     threading.Thread(target=listen, args=(replies, stop), daemon=True).start()
+    threading.Thread(target=serve_page, daemon=True).start()
 
     next_at = datetime.now(timezone.utc) + timedelta(minutes=10)
     log.info("Phone check-ins running. First one possible after %s.", next_at.astimezone())
@@ -256,6 +417,7 @@ def run():
                     start_checkin(conn, now_playing(conn), "phone-manual")
                 LAST_ID_FILE.write_text(msg_id)
             expire_pending(conn)
+            maybe_start_review(conn)
             if datetime.now(timezone.utc) >= next_at and not has_pending(conn):
                 track, _reason = ready_to_prompt(conn, need_pc=False)
                 if track is not None:
@@ -274,12 +436,21 @@ def main():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--now", action="store_true", help="send one check-in right now")
     parser.add_argument("--test", action="store_true", help="send a plain test notification")
+    parser.add_argument("--review", action="store_true", help="send today's evening review now")
     args = parser.parse_args()
     if not TOPIC:
         raise SystemExit("NTFY_TOPIC is missing from .env (run pi/setup.sh to create one).")
     if args.test:
         publish("Adaptive Music", "Test notification. If you see this, ntfy works.")
         print("Sent. Check your phone.")
+    elif args.review:
+        conn = connect_db()
+        ensure_schema(conn)
+        REVIEW_FILE.unlink(missing_ok=True)
+        global REVIEW_AT
+        REVIEW_AT = (0, 0)
+        maybe_start_review(conn)
+        print("Sent (if you played anything today). Answer it on your phone.")
     elif args.now:
         conn = connect_db()
         ensure_schema(conn)
