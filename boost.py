@@ -11,7 +11,7 @@ train models. So this is plain counting on your own listening and answers:
   playlist  you play it from the same playlist or album as a tagged song
   artist    it is by the artist of a tagged song
   check-in  you answered "power" or "joyful activation" for it ("sadness" for
-            wallow, "peacefulness" for calm, "joyful activation" for uplifted)
+            wallow, "peacefulness" for peaceful, "joyful activation" for uplifted)
 
 Each clue gives 0 to 1 times its weight below. Resemblance to songs you tagged
 with a different mood counts against it. Songs you usually skip drop down, and
@@ -31,7 +31,7 @@ WINDOW = 3              # songs before/after that count as "nearby"
 MIN_TAGGED = 3          # fewer tagged songs than this is too little to go on
 MIN_PLAYS = 2           # don't suggest songs you've hardly played
 FEELINGS = {"unstoppable": {"power", "joyful activation"}, "wallow": {"sadness"},
-            "calm": {"peacefulness"}, "uplifted": {"joyful activation"}}
+            "peaceful": {"peacefulness"}, "uplifted": {"joyful activation"}}
 
 
 def load_plays(conn):

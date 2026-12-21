@@ -95,7 +95,7 @@ works too): `https://ntfy.sh/<NTFY_TOPIC>-reply/publish?message=` plus
 - `song+unstoppable`: the song playing now makes me feel that
 - `want+wallow`: that's how I want to feel now
 
-Moods: `unstoppable`, `wallow`, `calm`, `uplifted` (and `same` for `want`).
+Moods: `unstoppable`, `wallow`, `peaceful`, `uplifted` (and `same` for `want`).
 Tags are stored in `checkins` (`source='tag'`). If the laptop was asleep, the
 song is looked up afterwards in Spotify's recently played list (last 50 songs);
 if that isn't conclusive the tag is kept without a song.

@@ -26,8 +26,8 @@ from common import connect_db, get_spotify, parse_utc
 MOODS = {
     "unstoppable": {"boost", "confidence", "confident", "prize", "power"},
     "wallow": {"sad", "sadness"},
-    "calm": {"peaceful", "relaxed"},
-    "uplifted": {"happy", "joy"},
+    "peaceful": {"calm", "relaxed"},
+    "uplifted": {"uplifting", "happy", "joy"},
     "same": {"stay"},              # "keep me as I am"; only makes sense for `want`
 }
 SONG_FRESH_S = 60       # a snapshot this close before the tap shows the tagged song
@@ -125,8 +125,8 @@ def send_setup():
     from phone_checkin import REPLY_TOPIC, SERVER, TOPIC, publish
     if not TOPIC:
         raise SystemExit("NTFY_TOPIC is missing from .env (run autostart.ps1 first).")
-    for name, message in (("Prize song", "song+unstoppable"), ("Wallow song", "song+wallow"),
-                          ("Pump me up", "want+unstoppable"), ("Let me wallow", "want+wallow")):
+    for name, message in (("Tag pump up", "song+unstoppable"), ("Tag uplifting", "song+uplifted"),
+                          ("Tag peaceful", "song+peaceful"), ("Tag wallow", "song+wallow")):
         publish(f'Shortcut "{name}" (copy)', f"{SERVER}/{REPLY_TOPIC}/publish?message={message}",
                 tags=("label",))
     print("Sent four Shortcut URLs to your phone (ntfy app).")
