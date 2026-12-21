@@ -77,8 +77,16 @@
          box-shadow: 0 4px 18px rgba(0,0,0,.18); max-width: 300px; display: none; }
   #tip b { font-weight: 620; }
   #tip .row { display: flex; gap: 8px; justify-content: space-between; }
-  #tip .sw { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; }
+  #tip .sw, .hint .sw { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; }
   .hint { color: var(--text-secondary); font-size: 12px; margin-top: 6px; }
+  .wogrid { display: grid; grid-template-columns: 7fr 5fr; gap: 18px; margin-top: 10px; }
+  @media (max-width: 1050px) { .wogrid { grid-template-columns: 1fr; } }
+  .minihead { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+  select { font: inherit; color: var(--text-primary); background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 5px 8px; max-width: 100%; }
+  .divbar { position: relative; height: 8px; }
+  .divbar .mid { position: absolute; left: 50%; top: -3px; bottom: -3px; width: 1px; background: var(--text-secondary); opacity: .5; }
+  .divbar .fill { position: absolute; top: 0; height: 8px; border-radius: 4px; }
+  #woTable tr.hov td { background: var(--grid); }
 </style>
 </head>
 <body>
@@ -152,6 +160,20 @@
     <div id="discovery"></div>
     <h2 style="margin-top:18px">Top artists</h2>
     <div id="table"></div>
+  </section>
+  <section class="card span12" id="workoutCard">
+    <div class="cardhead">
+      <div><h2>Songs during workouts</h2>
+        <div class="sub">Heart rate after a song starts, compared with how it was drifting anyway at that point of the workout. Above zero = the song pushed your heart rate up.</div></div>
+      <select id="woPick" aria-label="Workout"></select>
+    </div>
+    <div class="hint" id="woNotes"></div>
+    <div class="wogrid">
+      <div><div class="minihead" id="woTitle">Workout</div><div id="woLine"></div></div>
+      <div><div class="minihead">Average response to a new song</div><div id="woCurve"></div></div>
+    </div>
+    <div class="minihead" style="margin-top:14px">Per song <span class="sub">(main part of workouts, songs played at least a minute)</span></div>
+    <div id="woTable"></div>
   </section>
 </main>
 <div id="tip"></div>
@@ -700,6 +722,171 @@ function renderTable(R) {
       <td style="width:30%"><div class="bar" style="width:${r.secs / mx * 100}%;background:${slotColor(artistSlot[ai])}"></div></td>
       <td class="num">${fmtH(r.secs)}</td><td class="num">${fmtN(r.plays)}</td><td class="num">${pct(r.skip / r.all)}</td></tr>`).join("") + `</tbody></table>`;
 }
+
+// --- Songs during workouts -----------------------------------------------------
+// Data comes from workout_songs.py via /api/workouts. Colour = direction of the
+// song's effect: orange = heart rate rose more than usual, blue = it fell more
+// than usual, grey = within the workout's normal ups and downs (|z| < 1).
+let W = null;
+const WO = { ix: 0, hoverTrack: null };
+const counted = s => s.effect_bpm !== null && s.phase === "main" && !s.skipped_early && s.exact_start;
+const effColor = s => s.z === null || s.effect_bpm === null || Math.abs(s.z) < 1 ? css("--other") : s.effect_bpm > 0 ? css("--s2") : css("--s1");
+const signed = (x, d = 1) => (x > 0 ? "+" : x < 0 ? "−" : "") + Math.abs(x).toFixed(d);
+const mmss = s => `${Math.floor(s / 60)}:${String(Math.abs(Math.round(s % 60))).padStart(2, "0")}`;
+const trackKey = s => s.track_id || `${s.name}|${s.artist}`;
+
+function meanCurve(songs) {
+  const [from, to, step] = W.settings.curve, n = Math.round((to - from) / step) + 1;
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const v = songs.map(s => s.curve[i]).filter(x => x !== null && x !== undefined);
+    if (v.length < Math.min(3, songs.length)) { out.push(null); continue; }
+    const m = v.reduce((a, b) => a + b, 0) / v.length;
+    const sd = v.length > 1 ? Math.sqrt(v.reduce((a, b) => a + (b - m) ** 2, 0) / (v.length - 1)) : 0;
+    out.push({ x: from + i * step, m, se: v.length > 1 ? sd / Math.sqrt(v.length) : 0, n: v.length });
+  }
+  return out;
+}
+
+function renderWorkouts() {
+  const card = document.getElementById("workoutCard");
+  const notes = document.getElementById("woNotes");
+  const pick = document.getElementById("woPick");
+  notes.innerHTML = (W.demo ? `<b>Demo data.</b> Made-up workouts, so you can see how this works. ` : "") +
+    W.notes.map(esc).join(" ");
+  if (!W.workouts.length) {
+    pick.hidden = true;
+    ["woLine", "woCurve", "woTable"].forEach(id => document.getElementById(id).innerHTML = "");
+    document.getElementById("woLine").innerHTML = `<div class="empty">No workouts yet</div>`;
+    return;
+  }
+  pick.hidden = false;
+  pick.innerHTML = W.workouts.map((w, i) => `<option value="${i}">${esc(dateStr(w.start, { weekday: "short", month: "short", day: "numeric" }))}, ${timeStr(w.start)} · ${esc(w.type)} · ${Math.round((w.end - w.start) / 60)} min · ${w.songs.length} songs</option>`).reverse().join("");
+  pick.value = WO.ix;
+  pick.onchange = () => { WO.ix = +pick.value; renderWoLine(); };
+  renderWoLine(); renderWoCurve(); renderWoTable();
+}
+
+function renderWoLine() {
+  const el = document.getElementById("woLine"), w = W.workouts[WO.ix];
+  const dur = w.end - w.start;
+  document.getElementById("woTitle").textContent = `${w.type}: heart rate and song starts`;
+  const Wd = 640, H = 240, L = 34, R = 8, T = 22, B = 22;
+  const hr = w.hr.filter(p => p[0] >= 0 && p[0] <= dur);
+  if (!hr.length) { el.innerHTML = `<div class="empty">No heart rate recorded during this workout</div>`; return; }
+  let lo = Math.min(...hr.map(p => p[1])), hi = Math.max(...hr.map(p => p[1]));
+  lo = Math.floor((lo - 5) / 10) * 10; hi = Math.ceil((hi + 5) / 10) * 10;
+  const x = t => L + t / dur * (Wd - L - R), y = b => T + (hi - b) / (hi - lo) * (H - T - B);
+  let g = "";
+  // warm-up / cool-down shading
+  g += `<rect x="${x(0)}" y="${T}" width="${x(W.settings.warmup_s) - x(0)}" height="${H - T - B}" fill="var(--grid)" opacity=".6"/>`;
+  g += `<rect x="${x(dur - W.settings.cooldown_s)}" y="${T}" width="${x(dur) - x(dur - W.settings.cooldown_s)}" height="${H - T - B}" fill="var(--grid)" opacity=".6"/>`;
+  for (let b = lo; b <= hi; b += (hi - lo > 60 ? 20 : 10)) g += `<line class="axis" x1="${L}" x2="${Wd - R}" y1="${y(b)}" y2="${y(b)}"/><text x="${L - 6}" y="${y(b) + 4}" text-anchor="end">${b}</text>`;
+  const tick = dur > 3600 ? 900 : dur > 1800 ? 600 : 300;
+  for (let t = 0; t <= dur; t += tick) g += `<text x="${x(t)}" y="${H - 6}" text-anchor="middle">${Math.round(t / 60)} min</text>`;
+  // heart rate line: break it at gaps longer than 20 s
+  let d = "", prev = null;
+  for (const p of hr) { d += `${prev === null || p[0] - prev > 20 ? "M" : "L"}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`; prev = p[0]; }
+  g += `<path d="${d}" fill="none" stroke="var(--text-primary)" stroke-width="2" stroke-linejoin="round" opacity=".75"/>`;
+  // song starts
+  w.songs.forEach((s, i) => {
+    if (s.offset_s < 0 || s.offset_s > dur) return;
+    g += `<line x1="${x(s.offset_s)}" x2="${x(s.offset_s)}" y1="${T - 6}" y2="${H - B}" stroke="${effColor(s)}" stroke-width="1.5" opacity=".7"/>`;
+    g += `<circle cx="${x(s.offset_s)}" cy="${T - 8}" r="5" fill="${effColor(s)}" stroke="var(--surface-1)" stroke-width="2"/>`;
+    g += `<rect class="wosong" data-i="${i}" x="${x(s.offset_s) - 7}" y="0" width="14" height="${H - B}" fill="transparent"/>`;
+  });
+  g += `<rect id="woHit" x="${L}" y="${T}" width="${Wd - L - R}" height="${H - T - B}" fill="transparent"/>`;
+  g += `<line id="woCross" class="axis" y1="${T}" y2="${H - B}" stroke="var(--text-secondary)" visibility="hidden"/>`;
+  el.innerHTML = `<svg viewBox="0 0 ${Wd} ${H}" role="img" aria-label="Heart rate during the workout with song starts">${g}</svg>
+    <div class="hint">${sw(css("--s2"))}heart rate rose more than usual · ${sw(css("--s1"))}fell more than usual · ${sw(css("--other"))}normal · grey bands: warm-up and cool-down (not averaged)</div>`;
+  const svg = el.querySelector("svg"), cross = svg.getElementById ? svg.querySelector("#woCross") : null;
+  const toT = ev => { const r = svg.getBoundingClientRect(); return ((ev.clientX - r.left) / r.width * Wd - L) / (Wd - L - R) * dur; };
+  svg.querySelector("#woHit").addEventListener("mousemove", ev => {
+    const t = toT(ev);
+    let best = hr[0]; for (const p of hr) if (Math.abs(p[0] - t) < Math.abs(best[0] - t)) best = p;
+    const playing = [...w.songs].reverse().find(s => s.offset_s <= t);
+    cross.setAttribute("x1", x(best[0])); cross.setAttribute("x2", x(best[0])); cross.setAttribute("visibility", "visible");
+    showTip(`<b>${mmss(best[0])}</b> into the workout · ${timeStr(w.start + best[0])}<br>${Math.round(best[1])} bpm` +
+      (playing ? `<br>Playing: ${esc(playing.name)}` : ""), ev);
+  });
+  svg.querySelector("#woHit").addEventListener("mouseleave", () => { hideTip(); cross.setAttribute("visibility", "hidden"); });
+  svg.querySelectorAll(".wosong").forEach(r => {
+    r.addEventListener("mousemove", ev => {
+      const s = w.songs[+r.dataset.i];
+      const res = s.effect_bpm === null ? `<i>${esc(s.quality)}</i>`
+        : `<b>${signed(s.effect_bpm)} bpm</b> vs usual${s.z !== null ? ` (z ${signed(s.z)})` : ""}<br>Before ${Math.round(s.before_bpm)} bpm, then ${signed(s.change_bpm)} (the workout drifted ${signed(s.drift_bpm)} anyway)`;
+      showTip(`${sw(effColor(s))}<b>${esc(s.name)}</b><br>${esc(s.artist)}<br>Started at ${mmss(s.offset_s)}${s.phase !== "main" ? ` (${s.phase})` : ""}, played ${mmss(s.played_s)}<br>${res}`, ev);
+    });
+    r.addEventListener("mouseleave", hideTip);
+  });
+}
+
+function renderWoCurve() {
+  const el = document.getElementById("woCurve");
+  const all = W.workouts.flatMap(w => w.songs).filter(counted);
+  if (all.length < 3) { el.innerHTML = `<div class="empty">Needs a few songs with good heart rate data</div>`; return; }
+  const base = meanCurve(all);
+  const over = WO.hoverTrack ? meanCurve(all.filter(s => trackKey(s) === WO.hoverTrack)) : null;
+  const pts = base.filter(Boolean), opts = over ? over.filter(Boolean) : [];
+  const [from, to] = W.settings.curve;
+  const vals = pts.flatMap(p => [p.m - p.se, p.m + p.se]).concat(opts.map(p => p.m), [0]);
+  let lo = Math.floor(Math.min(...vals) - 1), hi = Math.ceil(Math.max(...vals) + 1);
+  const Wd = 440, H = 240, L = 30, R = 8, T = 10, B = 22;
+  const x = t => L + (t - from) / (to - from) * (Wd - L - R), y = v => T + (hi - v) / (hi - lo) * (H - T - B);
+  const [p0, p1] = W.settings.post;
+  let g = `<rect x="${x(p0)}" y="${T}" width="${x(p1) - x(p0)}" height="${H - T - B}" fill="var(--grid)" opacity=".6"/>`;
+  g += `<text x="${(x(p0) + x(p1)) / 2}" y="${T + 12}" text-anchor="middle">measured</text>`;
+  const step = hi - lo > 12 ? 4 : 2;
+  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) g += `<line class="axis" x1="${L}" x2="${Wd - R}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v > 0 ? "+" : ""}${v}</text>`;
+  g += `<line x1="${L}" x2="${Wd - R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--text-secondary)" stroke-width="1"/>`;
+  g += `<line x1="${x(0)}" x2="${x(0)}" y1="${T}" y2="${H - B}" stroke="var(--text-secondary)" stroke-dasharray="3 3"/>`;
+  for (let t = from; t <= to; t += 60) g += `<text x="${x(t)}" y="${H - 6}" text-anchor="middle">${t === 0 ? "song starts" : (t > 0 ? "+" : "−") + Math.abs(t / 60) + " min"}</text>`;
+  const band = pts.map(p => `${x(p.x)},${y(p.m + p.se)}`).concat([...pts].reverse().map(p => `${x(p.x)},${y(p.m - p.se)}`)).join(" ");
+  g += `<polygon points="${band}" fill="var(--text-secondary)" opacity=".18"/>`;
+  g += `<path d="${smooth(pts.map(p => [x(p.x), y(p.m)]))}" fill="none" stroke="var(--text-primary)" stroke-width="2" opacity="${over ? .45 : .85}"/>`;
+  if (opts.length > 1) g += `<path d="${smooth(opts.map(p => [x(p.x), y(p.m)]))}" fill="none" stroke="${css("--s2")}" stroke-width="2.5"/>`;
+  g += `<rect id="cvHit" x="${L}" y="${T}" width="${Wd - L - R}" height="${H - T - B}" fill="transparent"/>`;
+  el.innerHTML = `<svg viewBox="0 0 ${Wd} ${H}" role="img" aria-label="Average heart rate change around a song start">${g}</svg>
+    <div class="hint">bpm compared with the 30 s before the song, the workout's usual drift taken out. Band = ± 1 standard error, ${all.length} song starts.${over ? ` <span style="color:var(--text-primary)">${sw(css("--s2"))}${esc(all.find(s => trackKey(s) === WO.hoverTrack)?.name)}</span>` : " Point at a song in the table to compare it."}</div>`;
+  const svg = el.querySelector("svg");
+  svg.querySelector("#cvHit").addEventListener("mousemove", ev => {
+    const r = svg.getBoundingClientRect(), t = from + ((ev.clientX - r.left) / r.width * Wd - L) / (Wd - L - R) * (to - from);
+    const near = arr => arr.reduce((a, p) => !a || Math.abs(p.x - t) < Math.abs(a.x - t) ? p : a, null);
+    const p = near(pts), q = opts.length ? near(opts) : null;
+    showTip(`<b>${p.x === 0 ? "Song start" : (p.x > 0 ? "+" : "−") + mmss(Math.abs(p.x))}</b><br>All songs: ${signed(p.m)} bpm (${p.n})` +
+      (q ? `<br>${esc(all.find(s => trackKey(s) === WO.hoverTrack)?.name)}: ${signed(q.m)} bpm` : ""), ev);
+  });
+  svg.querySelector("#cvHit").addEventListener("mouseleave", hideTip);
+}
+
+function renderWoTable() {
+  const el = document.getElementById("woTable");
+  const rows = W.tracks.slice(0, 15);
+  if (!rows.length) { el.innerHTML = `<div class="empty">No songs with usable heart rate yet</div>`; return; }
+  const mx = Math.max(3, ...rows.map(r => Math.abs(r.effect_bpm)));
+  const colorOf = r => r.z === null || Math.abs(r.z) < 1 ? css("--other") : r.effect_bpm > 0 ? css("--s2") : css("--s1");
+  el.innerHTML = `<table><thead><tr><th>Song</th><th>Artist</th><th class="num">Starts</th><th class="num">Workouts</th>
+    <th style="width:24%;text-align:center">Lower · heart rate change · higher</th><th class="num">bpm</th><th class="num">z</th><th class="num">Rose</th></tr></thead><tbody>` +
+    rows.map(r => {
+      const w = Math.abs(r.effect_bpm) / mx * 50, left = r.effect_bpm >= 0 ? 50 : 50 - w;
+      return `<tr data-k="${esc(r.track_id || `${r.name}|${r.artist}`)}"><td class="name">${esc(r.name)}</td><td class="name">${esc(r.artist)}</td>
+        <td class="num">${r.starts}</td><td class="num">${r.workouts}</td>
+        <td><div class="divbar"><div class="mid"></div><div class="fill" style="left:${left}%;width:${Math.max(w, 1)}%;background:${colorOf(r)}"></div></div></td>
+        <td class="num">${signed(r.effect_bpm)}</td><td class="num">${r.z === null ? "–" : signed(r.z)}</td><td class="num">${r.rose_share === null ? "–" : `${Math.round(r.rose_share * r.starts)} of ${r.starts}`}</td></tr>`;
+    }).join("") + `</tbody></table>
+    <div class="hint">One start proves little: trust songs with several starts across different workouts. z above 2 or below −2 is unusual for that workout.</div>`;
+  el.querySelectorAll("tbody tr").forEach(tr => {
+    tr.addEventListener("mouseenter", () => { WO.hoverTrack = tr.dataset.k; tr.classList.add("hov"); renderWoCurve(); });
+    tr.addEventListener("mouseleave", () => { WO.hoverTrack = null; tr.classList.remove("hov"); renderWoCurve(); });
+  });
+}
+
+fetch("/api/workouts").then(r => r.json()).then(data => {
+  W = data;
+  WO.ix = Math.max(0, W.workouts.length - 1);
+  renderWorkouts();
+}).catch(e => { document.getElementById("woNotes").textContent = "Could not load workouts: " + e; });
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => W && renderWorkouts());
 
 // ---------------------------------------------------------------- start
 document.querySelectorAll("#range button").forEach(b => b.onclick = () => {

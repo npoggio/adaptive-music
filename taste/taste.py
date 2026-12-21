@@ -232,6 +232,21 @@ def build_payload():
     return payload
 
 
+def workout_payload(demo_only=False):
+    """'Songs during workouts' panel: the analysis lives in ../workout_songs.py."""
+    sys.path.insert(0, str(REPO))
+    import workout_songs
+    if demo_only:
+        return workout_songs.board_payload(*workout_songs.demo_results(), demo=True)
+    results, tracks = workout_songs.analyze()
+    payload = workout_songs.board_payload(results, tracks)
+    if not results:  # nothing real yet: show made-up workouts, with the note on what to switch on
+        demo = workout_songs.board_payload(*workout_songs.demo_results(), demo=True)
+        demo["notes"] = payload["notes"]
+        payload = demo
+    return payload
+
+
 # ------------------------------------------------------------------ demo data
 # A made-up listener: calm music in the morning, upbeat in the afternoon,
 # moodier at night, and songs that become obsessions and then fade.
@@ -344,6 +359,11 @@ class Handler(BaseHTTPRequestHandler):
                 payload = demo
             body = json.dumps(payload, separators=(",", ":")).encode()
             return self._send(200, body, "application/json")
+        if path == "/api/workouts":
+            with self.lock:
+                payload = workout_payload(self.demo_only)
+            return self._send(200, json.dumps(payload, separators=(",", ":"), default=str).encode(),
+                              "application/json")
         self._send(404, b"not found", "text/plain")
 
     def log_message(self, fmt, *args):
