@@ -5,9 +5,12 @@ are an extra layer (the mood clock).
 
 Run from the repo folder (any Python 3.10+, no pip packages needed):
 
-  python taste/taste.py              open the board on http://127.0.0.1:8790
+  python taste/taste.py              open the animated board on http://127.0.0.1:8790
+                                     (the charts are at http://127.0.0.1:8790/stats)
   python taste/taste.py demo         try it with made-up listening data
   python taste/taste.py status       print what the board can see
+  python taste/taste.py covers       download album covers / artist pictures now
+                                     (the server also does this in the background)
 
 Where the plays come from (all read only; this script never writes to them):
 
@@ -35,7 +38,9 @@ import zipfile
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
+
+import covers
 
 HERE = Path(__file__).resolve().parent          # .../adaptive-music/taste
 REPO = HERE.parent
@@ -200,7 +205,7 @@ def pack(plays, checkins, demo=False):
                 artist_ix[artist] = len(artists)
                 artists.append(artist)
             track_ix[key] = len(tracks)
-            tracks.append([name or "Unknown", artist_ix[artist]])
+            tracks.append([name or "Unknown", artist_ix[artist], tid])
         return track_ix[key]
 
     packed = []
@@ -230,6 +235,28 @@ def build_payload():
     payload["status"] = {"logged": len(logged), "history": len(history), "plays": len(plays),
                          "inbox_path": str(INBOX), "db_found": MUSIC_DB.exists()}
     return payload
+
+
+def now_playing(demo=False):
+    """The logger's latest snapshot: what is playing now (or was last)."""
+    if demo:
+        return {"demo": True}
+    conn = open_music_db()
+    if conn is None or not has_table(conn, "snapshots"):
+        return {}
+    try:
+        last = conn.execute("SELECT polled_at_utc, is_playing, track_id, track_name, artists, progress_ms, "
+                            "duration_ms FROM snapshots WHERE track_id IS NOT NULL ORDER BY id DESC LIMIT 1").fetchone()
+        newest = conn.execute("SELECT polled_at_utc FROM snapshots ORDER BY id DESC LIMIT 1").fetchone()
+    finally:
+        conn.close()
+    if not last:
+        return {}
+    out = dict(last)
+    out["artist"] = first_artist(out.pop("artists"))
+    out["at"] = int(datetime.fromisoformat(out.pop("polled_at_utc")).timestamp())
+    out["logger_seen"] = int(datetime.fromisoformat(newest[0]).timestamp())
+    return out
 
 
 def workout_payload(demo_only=False):
@@ -348,7 +375,25 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlparse(self.path).path
         if path in ("/", "/index.html"):
+            return self._send(200, (HERE / "live.html").read_bytes(), "text/html; charset=utf-8")
+        if path == "/stats":
             return self._send(200, (HERE / "board.html").read_bytes(), "text/html; charset=utf-8")
+        if path == "/api/covers":
+            body = {"demo": self.demo_only, "progress": covers.progress,
+                    **({"t": {}, "a": {}} if self.demo_only else covers.available())}
+            return self._send(200, json.dumps(body).encode(), "application/json")
+        if path == "/api/now":
+            return self._send(200, json.dumps(now_playing(self.demo_only)).encode(), "application/json")
+        if path.startswith("/covers/"):
+            f = covers.file_path(unquote(path[len("/covers/"):]))
+            if f:
+                self.send_response(200)
+                body = f.read_bytes()
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "max-age=604800")
+                self.end_headers()
+                return self.wfile.write(body)
         if path == "/api/data":
             with self.lock:
                 payload = demo_payload() if self.demo_only else build_payload()
@@ -357,6 +402,8 @@ class Handler(BaseHTTPRequestHandler):
                 demo["status"] = payload["status"]
                 demo["empty_real"] = True
                 payload = demo
+            elif not self.demo_only:
+                covers.fetch_in_background(covers.wanted(payload, MUSIC_DB), log=lambda m: None)
             body = json.dumps(payload, separators=(",", ":")).encode()
             return self._send(200, body, "application/json")
         if path == "/api/workouts":
@@ -378,7 +425,7 @@ def serve(demo_only=False, open_browser=True):
         print(f"Port {PORT} is busy ({e}). Is the board already open? Try http://127.0.0.1:{PORT}")
         return
     url = f"http://127.0.0.1:{PORT}/"
-    print(f"Music taste board: {url}   (Ctrl+C to stop)")
+    print(f"Music taste board: {url}   charts: {url}stats   (Ctrl+C to stop)")
     if open_browser:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
     try:
@@ -399,15 +446,23 @@ def print_status():
         last = datetime.fromtimestamp(p["plays"][-1][0]).strftime("%Y-%m-%d")
         print(f"From {first} to {last}, {len(p['artists'])} artists, {len(p['tracks'])} songs")
     print(f"Answered check-ins: {len(p['checkins'])}")
+    c = covers.available()
+    print(f"Cached covers: {len(c['t'])} songs, {len(c['a'])} artists ({covers.COVER_DIR})")
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", nargs="?", default="serve", choices=["serve", "status", "demo"])
+    ap.add_argument("command", nargs="?", default="serve", choices=["serve", "status", "demo", "covers"])
     ap.add_argument("--no-browser", action="store_true")
     args = ap.parse_args()
     if args.command == "status":
         return print_status()
+    if args.command == "covers":
+        items = covers.wanted(build_payload(), MUSIC_DB)
+        print(f"Looking up {len(items)} covers (already cached ones are skipped)...")
+        covers.fetch(items)
+        c = covers.available()
+        return print(f"Done. Cached: {len(c['t'])} songs, {len(c['a'])} artists.")
     serve(demo_only=args.command == "demo", open_browser=not args.no_browser)
 
 

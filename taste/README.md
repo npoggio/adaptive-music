@@ -9,16 +9,42 @@ on; check-ins add a mood layer on top.
 Double-click `start_taste_board.cmd`, or from the repo folder:
 
 ```
-python taste/taste.py          # open http://127.0.0.1:8790
+python taste/taste.py          # open http://127.0.0.1:8790 (charts: /stats)
 python taste/taste.py demo     # try it with a made-up listener
 python taste/taste.py status   # what the board can see
+python taste/taste.py covers   # download covers now (also happens by itself)
 ```
 
 No pip packages needed. The server listens on 127.0.0.1, so only this computer
 can open it. Until real plays exist, the board shows demo data with a banner.
 Reload the page to pick up new plays.
 
-## What's on it
+## The animated view (opens first)
+
+A full-screen show of your own covers, floating and flying between seven
+scenes. It plays by itself, or click a scene name at the bottom (arrow keys
+work too, space pauses). Point at any cover for its numbers, or click it to
+open the song in Spotify.
+
+| Scene | What you see |
+|---|---|
+| Universe | Your most-played songs as one swirling cloud. Bigger cover = more listening. |
+| Your day | A 24-hour time-lapse with a moving sun and sky. At each hour the songs that belong to that hour float up, and the caption names your morning / afternoon / evening / night artist. |
+| Through time | Month by month (or week by week), your top songs fly in and the older ones drift away behind them. |
+| Obsessions | Your five most intense songs, one at a time, pulsing: how many plays in how few weeks, and whether it faded. |
+| Artists | Your top artists as orbiting planets. |
+| Feelings | Check-in feelings as glowing words with the songs that gave them. |
+| Now | What's playing now (or last), with the songs before it trailing off. |
+
+Covers come from Spotify's public oEmbed links (no sign-in), are downloaded
+in the background the first time, and are kept in `taste/data/covers/`
+(git-ignored). Until a cover is downloaded, and in demo mode, a made-up cover
+is drawn instead. `python taste/taste.py covers` downloads them up front.
+History-only artists have no Spotify ID, so they show their top song's cover.
+
+The charts are still there: **Charts** button, or http://127.0.0.1:8790/stats.
+
+## What's on the charts page
 
 | Panel | What it shows |
 |---|---|

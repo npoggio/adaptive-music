@@ -1,0 +1,681 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your music, alive</title>
+<style>
+  :root { --text: #f4f4f6; --muted: rgba(244,244,246,.66); --page: #07070b; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--page); color: var(--text);
+               font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  /* Background: soft colour blobs taken from the covers on screen, plus a sky for "your day". */
+  #bg { position: fixed; inset: 0; overflow: hidden; }
+  .blob { position: absolute; width: 70vmax; height: 70vmax; border-radius: 50%; filter: blur(90px); opacity: .42;
+          transition: background-color 2.5s ease; will-change: transform; }
+  #sky { position: absolute; inset: 0; opacity: 0; transition: opacity 1.6s ease; }
+  #blurCover { position: absolute; inset: -10%; background-size: cover; background-position: center; filter: blur(70px) saturate(1.3);
+               opacity: 0; transition: opacity 1.6s ease, background-image 1s; }
+  #vignette { position: absolute; inset: 0; background: radial-gradient(ellipse at center, transparent 40%, rgba(0,0,0,.55) 100%); }
+  #orb { position: absolute; width: 70px; height: 70px; border-radius: 50%; opacity: 0; transition: opacity 1.2s, background .8s, box-shadow .8s; }
+
+  #stage { position: fixed; inset: 0; }
+  .sp { position: absolute; left: 0; top: 0; width: 480px; height: 480px; will-change: transform, opacity; cursor: pointer; }
+  .sp .img { width: 100%; height: 100%; border-radius: 7%; background-size: cover; background-position: center;
+             box-shadow: 0 40px 110px rgba(0,0,0,.45); }
+  .sp.artist .img { border-radius: 50%; }
+  .sp .name { position: absolute; left: 50%; top: 104%; transform: translateX(-50%); white-space: nowrap; font-size: 22px;
+              font-weight: 650; text-shadow: 0 2px 10px rgba(0,0,0,.7); opacity: 0; transition: opacity .8s; }
+  .sp .name small { display: block; font-size: .72em; font-weight: 500; color: var(--muted); text-align: center; }
+  .sp.labelled .name { opacity: 1; }
+
+  .word { position: fixed; left: 0; top: 0; transform: translate(-50%, -50%); font-weight: 750; letter-spacing: -.01em;
+          font-size: clamp(22px, 3.2vw, 44px); text-shadow: 0 0 30px var(--glow), 0 2px 12px rgba(0,0,0,.6);
+          transition: opacity .9s, left 1.2s, top 1.2s, font-size .6s; pointer-events: none; }
+  #spot { position: fixed; left: 0; top: 0; pointer-events: none; font-weight: 650; font-size: 20px; opacity: 0;
+          text-shadow: 0 2px 12px rgba(0,0,0,.8); transition: opacity .5s; white-space: nowrap; }
+  #spot small { display: block; font-weight: 500; font-size: 15px; color: var(--muted); }
+
+  #caption { position: fixed; left: 56px; bottom: 92px; max-width: min(760px, 70vw); pointer-events: none; }
+  #caption > div { transition: opacity .45s ease, transform .45s ease, filter .45s ease; }
+  #caption > div.out { opacity: 0; transform: translateY(14px); filter: blur(6px); }
+  #kicker { font-size: 13px; text-transform: uppercase; letter-spacing: .18em; color: var(--muted); font-weight: 600; }
+  #title { font-size: clamp(36px, 5.4vw, 78px); font-weight: 780; letter-spacing: -.025em; line-height: 1.02; margin-top: 8px;
+           text-shadow: 0 4px 30px rgba(0,0,0,.5); }
+  #line { font-size: clamp(16px, 1.5vw, 21px); color: var(--muted); margin-top: 12px; text-shadow: 0 2px 12px rgba(0,0,0,.6); }
+  #line b { color: var(--text); font-weight: 620; }
+
+  #nav { position: fixed; left: 56px; right: 56px; bottom: 30px; display: flex; gap: 6px; align-items: center; }
+  #nav button.scene { flex: 1; background: none; border: 0; padding: 10px 0 0; cursor: pointer; color: var(--muted);
+                      font: 12px system-ui, sans-serif; text-align: left; letter-spacing: .04em; }
+  #nav button.scene .bar { height: 3px; border-radius: 2px; background: rgba(255,255,255,.18); overflow: hidden; margin-bottom: 7px; }
+  #nav button.scene .bar i { display: block; height: 100%; width: 0; background: var(--text); }
+  #nav button.scene.on { color: var(--text); }
+  #top { position: fixed; top: 22px; right: 26px; display: flex; gap: 10px; align-items: center; }
+  #top a, #top button { color: var(--text); background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.16);
+        border-radius: 999px; padding: 7px 14px; font: 13px system-ui, sans-serif; text-decoration: none; cursor: pointer;
+        backdrop-filter: blur(10px); }
+  #top a:hover, #top button:hover { background: rgba(255,255,255,.2); }
+  #demo { position: fixed; top: 24px; left: 56px; font-size: 13px; color: var(--muted); max-width: 60vw; }
+  #demo b { color: var(--text); }
+  #tip { position: fixed; pointer-events: none; z-index: 9999; background: rgba(20,20,26,.86); backdrop-filter: blur(12px);
+         border: 1px solid rgba(255,255,255,.14); border-radius: 12px; padding: 10px 13px; font-size: 13px; max-width: 280px;
+         display: none; box-shadow: 0 10px 40px rgba(0,0,0,.5); }
+  #tip b { font-size: 15px; }
+  #tip .m { color: var(--muted); }
+  #loading { position: fixed; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 15px; }
+  @media (max-width: 700px) { #caption { left: 22px; bottom: 86px; } #nav { left: 22px; right: 22px; } #nav button.scene span { display: none; } }
+</style>
+</head>
+<body>
+<div id="bg">
+  <div class="blob" id="b0"></div><div class="blob" id="b1"></div><div class="blob" id="b2"></div>
+  <div id="sky"></div><div id="blurCover"></div><div id="orb"></div><div id="vignette"></div>
+</div>
+<div id="stage"></div>
+<div id="words"></div>
+<div id="spot"></div>
+<div id="caption"><div id="kicker"></div><div id="title"></div><div id="line"></div></div>
+<div id="nav"></div>
+<div id="demo"></div>
+<div id="top"><button id="pause" title="Space">Pause</button><button id="full">Full screen</button><a href="/stats">Charts</a></div>
+<div id="tip"></div>
+<div id="loading">Gathering your music…</div>
+
+<script>
+"use strict";
+// ============================================================================
+// Your music, alive. Every cover on screen is a "sprite" that floats on a
+// spring towards a target spot. Each scene only says where the sprites should
+// be (and how big); the springs make every change of scene fly smoothly.
+// ============================================================================
+const DAY = 86400, BASE = 480;           // sprites are 480px divs, scaled down with transform (stays sharp)
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+let D = null, COV = { t: {}, a: {} };
+let W = innerWidth, H = innerHeight;
+const $ = id => document.getElementById(id);
+const esc = t => String(t ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const fmtN = n => Math.round(n).toLocaleString();
+const hrs = s => s >= 36000 ? `${fmtN(s / 3600)} hours` : s >= 3600 ? `${(s / 3600).toFixed(1)} hours` : `${Math.round(s / 60)} minutes`;
+const dstr = (t, o = { month: "short", day: "numeric", year: "numeric" }) => new Date(t * 1000).toLocaleDateString(undefined, o);
+const hourOf = t => { const d = new Date(t * 1000); return d.getHours() + d.getMinutes() / 60; };
+const hourLabel = h => new Date(2000, 0, 1, h).toLocaleTimeString(undefined, { hour: "numeric" });
+const ago = s => s < 90 ? "just now" : s < 5400 ? `${Math.round(s / 60)} minutes ago` : s < 2 * DAY ? `${Math.round(s / 3600)} hours ago` : `${Math.round(s / DAY)} days ago`;
+const GEMS_FACTOR = { wonder: 0, transcendence: 0, tenderness: 0, nostalgia: 0, peacefulness: 0, power: 1, "joyful activation": 1, tension: 2, sadness: 2 };
+const FACTOR_GLOW = ["#5aa7ff", "#ff8a3d", "#2fd0ad"];
+
+function hash(str) { let h = 2166136261; for (const c of String(str)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
+function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+
+// ---------------------------------------------------------------- made-up cover art
+// Used in demo mode, and for any song whose real cover hasn't been downloaded yet.
+function makeArt(key, title, round) {
+  const r = rng(hash(key)), c = document.createElement("canvas"); c.width = c.height = 256;
+  // (drawn at 256px, then shown up to ~500px: soft enough to look like a printed cover)
+  const g = c.getContext("2d"), h1 = r() * 360, h2 = (h1 + 40 + r() * 140) % 360;
+  const grad = g.createLinearGradient(0, 0, 256, 256);
+  grad.addColorStop(0, `hsl(${h1},72%,58%)`); grad.addColorStop(1, `hsl(${h2},66%,30%)`);
+  g.fillStyle = grad; g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 4; i++) {
+    g.globalAlpha = 0.12 + r() * 0.25; g.fillStyle = r() < 0.5 ? "#fff" : `hsl(${(h1 + 180) % 360},80%,60%)`;
+    const kind = r();
+    if (kind < 0.45) { g.beginPath(); g.arc(r() * 256, r() * 256, 30 + r() * 110, 0, 7); g.fill(); }
+    else if (kind < 0.75) { g.save(); g.translate(128, 128); g.rotate(r() * 3); g.fillRect(-200, -10 - r() * 40, 400, 8 + r() * 30); g.restore(); }
+    else { g.lineWidth = 6 + r() * 12; g.strokeStyle = g.fillStyle; g.beginPath(); g.arc(r() * 256, r() * 256, 40 + r() * 80, 0, 7); g.stroke(); }
+  }
+  g.globalAlpha = 1; g.fillStyle = "rgba(255,255,255,.95)";
+  if (round) {
+    const initials = title.split(/\s+/).map(w => w[0]).join("").slice(0, 2).toUpperCase();
+    g.font = "700 92px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(initials, 128, 132);
+  } else {
+    g.font = "700 22px system-ui, sans-serif"; g.textBaseline = "bottom";
+    const words = title.split(" "); let line = "", lines = [];
+    for (const w of words) { if (g.measureText(line + w).width > 210 && line) { lines.push(line.trim()); line = ""; } line += w + " "; }
+    lines.push(line.trim()); lines = lines.slice(-2);
+    lines.forEach((l, i) => g.fillText(l, 20, 236 - (lines.length - 1 - i) * 26));
+  }
+  return { url: c.toDataURL("image/jpeg", 0.86), color: `hsl(${h1},70%,52%)` };
+}
+
+// ---------------------------------------------------------------- sprites
+const sprites = new Map();               // key -> sprite
+function sprite(kind, ix) {
+  const key = kind + ix;
+  if (sprites.has(key)) return sprites.get(key);
+  const r = rng(hash(key + "home"));
+  const el = document.createElement("div"); el.className = "sp" + (kind === "a" ? " artist" : "");
+  const img = document.createElement("div"); img.className = "img"; el.appendChild(img);
+  const name = document.createElement("div"); name.className = "name"; el.appendChild(name);
+  const sp = { kind, ix, key, el, img, name, x: W * r(), y: H * r(), vx: 0, vy: 0, s: 10, o: 0,
+               tx: 0, ty: 0, ts: 20, to: 0, ph: r() * 6.28, home: [r(), r(), r()], color: "#555", used: false, art: null };
+  setImage(sp);
+  el.addEventListener("mouseenter", ev => showTip(sp, ev));
+  el.addEventListener("mousemove", ev => moveTip(ev));
+  el.addEventListener("mouseleave", hideTip);
+  el.addEventListener("click", () => {
+    const id = kind === "t" ? D.tracks[ix][2] : null;
+    if (id && !String(id).startsWith("demo")) open(`https://open.spotify.com/track/${id}`, "_blank");
+  });
+  $("stage").appendChild(el);
+  sprites.set(key, sp);
+  return sp;
+}
+function realCover(sp) {
+  if (sp.kind === "t") return COV.t[D.tracks[sp.ix][2]];
+  const name = D.artists[sp.ix];
+  if (COV.a[name]) return COV.a[name];
+  const top = artistTop[sp.ix];               // no artist picture: use their most-played song's cover
+  return top !== undefined ? COV.t[D.tracks[top][2]] : undefined;
+}
+function setImage(sp) {
+  const url = realCover(sp);
+  if (url) {
+    if (sp.art === url) return;
+    sp.art = url;
+    sp.img.style.backgroundImage = `url("${url}")`;
+    const im = new Image(); im.onload = () => { sp.color = avgColor(im) || sp.color; }; im.src = url;
+  } else if (!sp.art) {
+    const title = sp.kind === "t" ? D.tracks[sp.ix][0] : D.artists[sp.ix];
+    const a = makeArt(sp.key + title, title, sp.kind === "a");
+    sp.art = "made"; sp.img.style.backgroundImage = `url("${a.url}")`; sp.color = a.color;
+  }
+}
+function avgColor(im) {
+  try {
+    const c = document.createElement("canvas"); c.width = c.height = 8;
+    const g = c.getContext("2d"); g.drawImage(im, 0, 0, 8, 8);
+    const d = g.getImageData(0, 0, 8, 8).data; let r = 0, gg = 0, b = 0;
+    for (let i = 0; i < d.length; i += 4) { r += d[i]; gg += d[i + 1]; b += d[i + 2]; }
+    const n = d.length / 4; return `rgb(${r / n | 0},${gg / n | 0},${b / n | 0})`;
+  } catch { return null; }
+}
+
+// Scenes call place() for the sprites they show; everything else becomes a faint
+// little "star" drifting in the background.
+function place(sp, x, y, s, o = 1) { sp.tx = x; sp.ty = y; sp.ts = s; sp.to = o; sp.used = true; }
+function star(sp, t) {
+  const [hx, hy, hz] = sp.home;
+  sp.tx = hx * W + Math.sin(t * 0.05 + sp.ph) * 40; sp.ty = hy * H + Math.cos(t * 0.04 + sp.ph * 1.3) * 40;
+  sp.ts = 16 + hz * 22; sp.to = 0.08 + hz * 0.16;
+}
+
+// ---------------------------------------------------------------- data → stories
+let L = [], tStat = [], aStat = [], artistTop = [], topTracks = [], topArtists = [];
+let span = { start: 0, end: 0 };
+
+function crunch() {
+  L = D.plays.filter(p => p[1] >= D.min_play_s);
+  tStat = D.tracks.map(() => ({ secs: 0, plays: 0, first: Infinity, last: 0 }));
+  aStat = D.artists.map(() => ({ secs: 0, plays: 0 }));
+  for (const p of L) {
+    const s = tStat[p[2]]; s.secs += p[1]; s.plays++; s.first = Math.min(s.first, p[0]); s.last = Math.max(s.last, p[0]);
+    const a = aStat[D.tracks[p[2]][1]]; a.secs += p[1]; a.plays++;
+  }
+  topTracks = [...tStat.keys()].filter(i => tStat[i].plays).sort((a, b) => tStat[b].secs - tStat[a].secs);
+  topArtists = [...aStat.keys()].filter(i => aStat[i].plays).sort((a, b) => aStat[b].secs - aStat[a].secs);
+  artistTop = [];
+  for (const t of topTracks) { const a = D.tracks[t][1]; if (artistTop[a] === undefined) artistTop[a] = t; }
+  span = { start: L.length ? L[0][0] : 0, end: L.length ? L[L.length - 1][0] : 0 };
+}
+
+const PERIODS = [["Mornings", 5, 11], ["Afternoons", 11, 17], ["Evenings", 17, 22], ["Nights", 22, 5]];
+const inPeriod = (h, [, a, b]) => a < b ? h >= a && h < b : h >= a || h < b;
+
+function dayStory() {
+  // For every hour: the songs that belong to that hour (played then, and more than usual).
+  const total = L.length, all = new Map();
+  for (const p of L) all.set(p[2], (all.get(p[2]) || 0) + 1);
+  const byHour = Array.from({ length: 24 }, () => []);
+  for (const p of L) byHour[Math.floor(hourOf(p[0]))].push(p);
+  const hours = [];
+  for (let h = 0; h < 24; h++) {
+    const win = [...byHour[(h + 23) % 24], ...byHour[h], ...byHour[(h + 1) % 24]];
+    const cnt = new Map(); for (const p of win) cnt.set(p[2], (cnt.get(p[2]) || 0) + 1);
+    const minN = Math.max(2, win.length * 0.004);
+    const top = [...cnt].filter(([, c]) => c >= minN)
+      .map(([t, c]) => [t, c * Math.sqrt((c / win.length) / (all.get(t) / total))])
+      .sort((a, b) => b[1] - a[1]).slice(0, 9).map(r => r[0]);
+    hours.push({ h, songs: win.length >= 6 ? top : [], n: byHour[h].length });
+  }
+  // The artist each part of the day belongs to.
+  const aAll = new Map(); for (const p of L) { const a = D.tracks[p[2]][1]; aAll.set(a, (aAll.get(a) || 0) + p[1]); }
+  const tot = L.reduce((s, p) => s + p[1], 0);
+  const sig = PERIODS.map(per => {
+    const P = L.filter(p => inPeriod(hourOf(p[0]), per)), pt = P.reduce((s, p) => s + p[1], 0);
+    if (P.length < 10) return null;
+    const a = new Map(); for (const p of P) { const ai = D.tracks[p[2]][1]; a.set(ai, (a.get(ai) || 0) + p[1]); }
+    const best = [...a].filter(([, v]) => v / pt > 0.02).map(([k, v]) => [k, (v / pt) / (aAll.get(k) / tot)]).sort((x, y) => y[1] - x[1])[0];
+    return best ? { name: per[0], artist: best[0], lift: best[1] } : null;
+  });
+  return { hours, sig };
+}
+
+function timeStory() {
+  const days = (span.end - span.start) / DAY;
+  const unit = days < 21 ? "day" : days < 120 ? "week" : "month";
+  const keyOf = t => { const d = new Date(t * 1000); d.setHours(0, 0, 0, 0);
+    if (unit === "week") d.setDate(d.getDate() - (d.getDay() + 6) % 7); if (unit === "month") d.setDate(1); return d.getTime() / 1000; };
+  const bins = new Map();
+  for (const p of L) { const k = keyOf(p[0]); if (!bins.has(k)) bins.set(k, new Map()); const m = bins.get(k); m.set(p[2], (m.get(p[2]) || 0) + 1); }
+  let steps = [...bins].sort((a, b) => a[0] - b[0]).filter(([, m]) => [...m.values()].reduce((s, c) => s + c, 0) >= 5)
+    .map(([k, m]) => ({ k, top: [...m].sort((a, b) => b[1] - a[1]).slice(0, 5) }));
+  const MAX = 18;
+  if (steps.length > MAX) steps = Array.from({ length: MAX }, (_, i) => steps[Math.round(i * (steps.length - 1) / (MAX - 1))]);
+  const label = k => unit === "month" ? dstr(k, { month: "long", year: "numeric" }) : unit === "week" ? `Week of ${dstr(k, { month: "long", day: "numeric" })}` : dstr(k, { weekday: "long", month: "long", day: "numeric" });
+  return { unit, steps, label };
+}
+
+function obsessionStory() {
+  const times = new Map();
+  for (const p of L) { if (!times.has(p[2])) times.set(p[2], []); times.get(p[2]).push(p[0]); }
+  const WIN = 21 * DAY, out = [];
+  for (const [t, ts] of times) {
+    if (ts.length < 4) continue;
+    let best = 0, bi = 0, j = 0;
+    for (let i = 0; i < ts.length; i++) { while (ts[i] - ts[j] > WIN) j++; if (i - j + 1 > best) { best = i - j + 1; bi = j; } }
+    out.push({ t, peak: best, from: ts[bi], to: ts[bi + best - 1], total: ts.length, after: ts.filter(x => x > ts[bi + best - 1]).length, last: ts[ts.length - 1] });
+  }
+  return out.sort((a, b) => b.peak - a.peak).slice(0, 5);
+}
+
+function moodStory() {
+  const M = D.checkins.filter(c => c[1]);
+  const by = new Map();
+  for (const c of M) { if (!by.has(c[1])) by.set(c[1], []); by.get(c[1]).push(c); }
+  return [...by].sort((a, b) => b[1].length - a[1].length).slice(0, 5)
+    .map(([emo, cs]) => ({ emo, n: cs.length, songs: [...new Set(cs.map(c => c[4]).filter(t => t >= 0))].slice(0, 7) }));
+}
+
+// ---------------------------------------------------------------- captions
+const capState = { kicker: null, title: null, line: null };
+function caption(kicker, title, line) {
+  for (const [id, v] of [["kicker", kicker], ["title", title], ["line", line]]) {
+    if (capState[id] === v) continue;
+    capState[id] = v;
+    const el = $(id); el.classList.add("out");
+    setTimeout(() => { if (capState[id] === v) { el.innerHTML = v; el.classList.remove("out"); } }, 260);
+  }
+}
+
+// ---------------------------------------------------------------- scenes
+// Each scene: name, steps (list), stepMs, enter(step, i) for captions/one-off
+// changes, frame(t, step, i, k) to place sprites every frame (k = 0..1 within the step).
+const geo = () => ({ cx: W * 0.5, cy: H * 0.4, R: Math.min(W * 0.4, H * 0.3), m: Math.min(W, H) });
+let STORY = {};
+let spotSprite = null;
+
+const SCENES = [
+  {
+    name: "Universe", stepMs: 2900,
+    ok: () => topTracks.length >= 3,
+    steps: () => topTracks.slice(0, 5),
+    enter(step, i) {
+      const songs = topTracks.length, artists = topArtists.length, secs = L.reduce((s, p) => s + p[1], 0);
+      caption("Your music universe", `${hrs(secs)} of music`,
+        `<b>${fmtN(songs)}</b> songs by <b>${fmtN(artists)}</b> artists since ${dstr(span.start, { month: "long", year: "numeric" })}. The bigger the cover, the more you played it.`);
+      spotSprite = sprite("t", step);
+    },
+    frame(t) {
+      const { cx, cy, R, m } = geo();
+      const list = topTracks.slice(0, 54), max = Math.sqrt(tStat[list[0]].secs);
+      const raw = ti => m * (0.045 + 0.12 * Math.sqrt(tStat[ti].secs) / max);
+      // Spread them so their total area fits (with some air) inside the stage, then let them swirl slowly.
+      const need = Math.sqrt(list.reduce((s, ti) => s + raw(ti) ** 2, 0) * 1.3 / Math.PI / (1.2 * 0.85));
+      const f = Math.min(1, R * 1.05 / need), sizeOf = ti => raw(ti) * f;
+      const c = need * f / Math.sqrt(list.length);
+      list.forEach((ti, i) => {
+        const sp = sprite("t", ti), a = i * 2.39996 + t * 0.018, r = c * Math.sqrt(i + 0.3);
+        const size = sizeOf(ti);
+        const boost = sp === spotSprite ? 1.35 : 1;
+        place(sp, cx + Math.cos(a) * r * 1.2, cy + Math.sin(a) * r * 0.85, size * boost);
+      });
+    },
+  },
+  {
+    name: "Your day", stepMs: 1150,
+    ok: () => L.length >= 30,
+    steps: () => { STORY.day = dayStory(); return [...Array(24).keys()].map(i => (i + 5) % 24); },
+    enter(h) {
+      const hr = STORY.day.hours[h], per = PERIODS.findIndex(p => inPeriod(h + 0.5, p)), sig = STORY.day.sig[per];
+      const line = !hr.songs.length ? "You're usually not listening at this hour."
+        : sig ? `${sig.name} belong to <b>${esc(D.artists[sig.artist])}</b>: ${sig.lift.toFixed(1)}× more than at other times.`
+        : "What you reach for at this hour.";
+      caption("Your day in music", hourLabel(h), line);
+      setSky(h);
+    },
+    frame(t, h, i, k) {
+      const { cx, cy, m } = geo();
+      const songs = STORY.day.hours[h].songs;
+      songs.forEach((ti, r) => {
+        const a = r * 2.39996 + t * 0.03, rad = m * 0.13 * Math.sqrt(r + 0.2);
+        place(sprite("t", ti), cx + Math.cos(a) * rad * 1.5, cy + Math.sin(a) * rad, m * (0.25 - r * 0.017));
+      });
+      const hh = h + k;  // the sun / moon moves smoothly between hours
+      moveOrb(hh);
+    },
+    exit() { setSky(null); },
+  },
+  {
+    name: "Through time", stepMs: 2300,
+    ok: () => { STORY.time = timeStory(); return STORY.time.steps.length >= 2; },
+    steps: () => STORY.time.steps,
+    enter(step) {
+      const [ti, n] = step.top[0];
+      caption("How your taste changed", STORY.time.label(step.k),
+        `Song of the ${STORY.time.unit}: <b>${esc(D.tracks[ti][0])}</b> by ${esc(D.artists[D.tracks[ti][1]])} · ${n} plays`);
+    },
+    frame(t, step, i) {
+      const { cx, cy, m } = geo(), steps = STORY.time.steps;
+      for (let back = 0; back <= 3; back++) {            // older ones float up and away behind
+        const st = steps[i - back]; if (!st) continue;
+        const scale = [1, 0.5, 0.32, 0.2][back], o = [1, 0.55, 0.3, 0.15][back];
+        const n = st.top.length, gap = m * 0.03;
+        const sizes = st.top.map((_, r) => m * (r === 0 ? 0.3 : 0.17) * scale);
+        let x = cx - (sizes.reduce((a, b) => a + b, 0) + gap * (n - 1)) / 2;
+        st.top.forEach(([ti], r) => {
+          const sp = sprite("t", ti);
+          if (back > 0 && sp.used) { x += sizes[r] + gap; return; }  // already shown in a newer row
+          place(sp, x + sizes[r] / 2, cy - back * m * 0.2 + (r === 0 ? 0 : m * 0.06 * scale), sizes[r], o);
+          x += sizes[r] + gap;
+        });
+      }
+    },
+  },
+  {
+    name: "Obsessions", stepMs: 5600,
+    ok: () => { STORY.obs = obsessionStory(); return STORY.obs.length >= 1; },
+    steps: () => STORY.obs,
+    enter(o, i) {
+      const tr = D.tracks[o.t], weeks = Math.max(1, Math.round((o.to - o.from) / DAY / 7));
+      const stillOn = span.end - o.last < 14 * DAY;
+      caption(`Obsession #${i + 1}`, esc(tr[0]),
+        `${esc(D.artists[tr[1]])}. <b>${o.peak} plays in ${weeks === 1 ? "one week" : weeks + " weeks"}</b> (${dstr(o.from, { month: "short", day: "numeric" })} to ${dstr(o.to, { month: "short", day: "numeric", year: "numeric" })}). ` +
+        (stillOn ? "Still on repeat." : o.after ? `Since then: only ${o.after} more.` : "Then it was gone."));
+      setBlur(sprite("t", o.t));
+    },
+    frame(t, o, i, k) {
+      const { cx, cy, m } = geo(), beat = 1 + 0.035 * Math.max(0, Math.sin(t * 7.3)) ** 6;   // a heartbeat pulse
+      place(sprite("t", o.t), cx, cy, m * 0.5 * beat);
+      STORY.obs.forEach((other, j) => {
+        if (j === i) return;
+        const a = j / STORY.obs.length * 6.283 + t * 0.12, r = m * 0.42;
+        place(sprite("t", other.t), cx + Math.cos(a) * r * 1.5, cy + Math.sin(a) * r * 0.8, m * 0.1, 0.55);
+      });
+    },
+    exit() { setBlur(null); },
+  },
+  {
+    name: "Artists", stepMs: 2900,
+    ok: () => topArtists.length >= 3,
+    steps: () => topArtists.slice(0, 5),
+    enter(a, i) {
+      const s = aStat[a];
+      caption("Your artists", `#${i + 1} ${esc(D.artists[a])}`,
+        `<b>${hrs(s.secs)}</b> together, ${fmtN(s.plays)} plays.` + (i === 0 && topArtists[1] !== undefined ? ` Then ${esc(D.artists[topArtists[1]])} and ${esc(D.artists[topArtists[2]])}.` : ""));
+    },
+    frame(t, a) {
+      const { cx, cy, m } = geo(), list = topArtists.slice(0, 9), max = Math.sqrt(aStat[list[0]].secs);
+      list.forEach((ai, r) => {
+        const sp = sprite("a", ai);
+        const size = m * (0.08 + 0.12 * Math.sqrt(aStat[ai].secs) / max) * (ai === a ? 1.25 : 1);
+        if (r === 0) place(sp, cx, cy - m * 0.07, size);
+        else {
+          const ring = r <= 4 ? 0.24 : 0.37, ang = r * 1.7 + t * (r <= 4 ? 0.06 : -0.04);
+          place(sp, cx + Math.cos(ang) * m * ring * 1.9, cy - m * 0.07 + Math.sin(ang) * m * ring * 0.62, size, ai === a ? 1 : 0.85);
+        }
+        sp.el.classList.add("labelled");
+        sp.name.style.fontSize = `${(19 * BASE / Math.max(20, sp.s)).toFixed(1)}px`;   // same text size for every bubble
+        sp.name.innerHTML = `${esc(D.artists[ai])}<small>${hrs(aStat[ai].secs)}</small>`;
+      });
+    },
+    exit() { for (const sp of sprites.values()) sp.el.classList.remove("labelled"); },
+  },
+  {
+    name: "Feelings", stepMs: 3300,
+    ok: () => { STORY.mood = moodStory(); return STORY.mood.length >= 1 && D.checkins.length >= 3; },
+    steps: () => STORY.mood,
+    enter(md) {
+      const ex = md.songs.slice(0, 2).map(t => `<b>${esc(D.tracks[t][0])}</b>`).join(" and ");
+      caption("How your music makes you feel", md.emo[0].toUpperCase() + md.emo.slice(1),
+        `${md.n} check-in${md.n === 1 ? "" : "s"}.` + (ex ? ` Songs like ${ex}.` : ""));
+      showWords(md.emo);
+    },
+    frame(t, md) {
+      const { cx, cy, m } = geo(), n = STORY.mood.length;
+      STORY.mood.forEach((g, j) => {
+        const a = j / n * 6.283 - 1.57 + 0.4, focus = g === md;
+        const gx = cx + Math.cos(a) * W * (n === 1 ? 0 : 0.27), gy = cy + Math.sin(a) * H * (n === 1 ? 0 : 0.2);
+        moveWord(g.emo, gx, gy - m * 0.02);
+        g.songs.forEach((ti, r) => {
+          const sa = r * 2.39996 + t * 0.1 + j, rad = m * (0.09 + 0.035 * Math.sqrt(r));
+          const sp = sprite("t", ti);
+          if (sp.used) return;   // a song can belong to several feelings; show it once
+          place(sp, gx + Math.cos(sa) * rad * 1.3, gy + Math.sin(sa) * rad, m * (focus ? 0.1 : 0.065), focus ? 1 : 0.4);
+        });
+      });
+    },
+    exit() { showWords(null); },
+  },
+  {
+    name: "Now", stepMs: 11000,
+    ok: () => L.length > 0,
+    steps: () => [0],
+    async enter() {
+      const recent = [], seen = new Set();
+      for (let i = D.plays.length - 1; i >= 0 && recent.length < 8; i--) { const t = D.plays[i][2]; if (!seen.has(t)) { seen.add(t); recent.push(t); } }
+      STORY.recent = recent;
+      let now = {};
+      try { now = await (await fetch("/api/now")).json(); } catch {}
+      const nowIx = now.track_id ? D.tracks.findIndex(tr => tr[2] === now.track_id) : -1;
+      if (nowIx >= 0) { STORY.recent = [nowIx, ...recent.filter(t => t !== nowIx)].slice(0, 8); }
+      const top = STORY.recent[0], tr = D.tracks[top];
+      const live = nowIx >= 0 && now.is_playing && Date.now() / 1000 - now.at < 60;
+      const when = nowIx >= 0 ? now.at : D.plays[D.plays.length - 1][0];
+      caption(live ? "Playing right now" : "Last played", esc(tr[0]),
+        `${esc(D.artists[tr[1]])} · ${live ? "on Spotify now" : ago(Date.now() / 1000 - when)}. You've played it <b>${tStat[top].plays}</b> time${tStat[top].plays === 1 ? "" : "s"}.`);
+      setBlur(sprite("t", top));
+    },
+    frame(t) {
+      if (!STORY.recent) return;
+      const { cx, cy, m } = geo();
+      STORY.recent.forEach((ti, r) => {
+        const sp = sprite("t", ti);
+        const ox = cx - m * 0.22;
+        if (r === 0) return place(sp, ox, cy, m * 0.5 * (1 + 0.012 * Math.sin(t * 2)));
+        const a = -1.05 + (r - 1) * 0.33;   // the songs before it trail off in an arc
+        place(sp, ox + Math.cos(a) * m * 0.62, cy + Math.sin(a) * m * 0.42, m * (0.15 - r * 0.011), 1 - r * 0.08);
+      });
+    },
+    exit() { setBlur(null); },
+  },
+];
+
+// ---------------------------------------------------------------- backgrounds
+function setSky(h) {
+  const sky = $("sky"), orb = $("orb");
+  if (h === null) { sky.style.opacity = 0; orb.style.opacity = 0; return; }
+  const top = skyColor(h), bottom = skyColor((h + 2) % 24, 0.35);
+  sky.style.background = `linear-gradient(180deg, ${top} 0%, ${bottom} 100%)`;
+  sky.style.opacity = 0.85; sky.style.transition = "opacity 1.6s ease, background 1s linear";
+}
+const SKY = [[0, [11, 16, 38]], [4.5, [20, 22, 60]], [6, [238, 128, 128]], [7.5, [250, 180, 120]], [9, [86, 156, 226]],
+             [13, [62, 138, 215]], [17, [240, 160, 88]], [19, [178, 69, 110]], [20.5, [52, 38, 96]], [22, [16, 18, 46]], [24, [11, 16, 38]]];
+function skyColor(h, dim = 1) {
+  let i = 0; while (SKY[i + 1][0] < h) i++;
+  const [h0, c0] = SKY[i], [h1, c1] = SKY[i + 1], f = (h - h0) / (h1 - h0);
+  const c = c0.map((v, j) => Math.round((v + (c1[j] - v) * f) * dim));
+  return `rgb(${c})`;
+}
+function moveOrb(h) {
+  const orb = $("orb"), day = h >= 6 && h < 19, p = day ? (h - 6) / 13 : ((h + 24 - 19) % 24) / 11;
+  orb.style.opacity = 0.95;
+  orb.style.left = `${W * (0.08 + 0.84 * p) - 35}px`;
+  orb.style.top = `${H * 0.3 - Math.sin(Math.PI * p) * H * 0.2 - 35}px`;
+  orb.style.background = day ? "radial-gradient(circle at 40% 40%, #fff6c8, #ffc94a 60%, #ff9e2c)" : "radial-gradient(circle at 35% 35%, #ffffff, #d6dcef 60%, #9aa4c4)";
+  orb.style.boxShadow = day ? "0 0 80px 30px rgba(255,190,80,.45)" : "0 0 60px 18px rgba(200,210,255,.25)";
+}
+function setBlur(sp) {
+  const b = $("blurCover");
+  if (!sp) { b.style.opacity = 0; return; }
+  b.style.backgroundImage = sp.img.style.backgroundImage; b.style.opacity = 0.55;
+}
+const words = new Map();
+function showWords(focus) {
+  const box = $("words");
+  if (focus === null) { box.innerHTML = ""; words.clear(); return; }
+  for (const g of STORY.mood) {
+    if (!words.has(g.emo)) {
+      const el = document.createElement("div"); el.className = "word"; el.textContent = g.emo;
+      el.style.setProperty("--glow", FACTOR_GLOW[GEMS_FACTOR[g.emo] ?? 0]); box.appendChild(el); words.set(g.emo, el);
+    }
+    const el = words.get(g.emo); el.style.opacity = g.emo === focus ? 1 : 0.35;
+  }
+}
+function moveWord(emo, x, y) { const el = words.get(emo); if (el) { el.style.left = x + "px"; el.style.top = y + "px"; } }
+function ambient(t) {
+  // The three biggest sprites on screen colour the background.
+  const big = [...sprites.values()].filter(s => s.to > 0.5).sort((a, b) => b.ts - a.ts).slice(0, 3);
+  [0, 1, 2].forEach(i => {
+    const b = $("b" + i), sp = big[i] || big[0];
+    if (sp && b.dataset.c !== sp.color) { b.style.backgroundColor = sp.color; b.dataset.c = sp.color; }
+    const x = W * (0.2 + 0.6 * ((i * 0.37 + Math.sin(t * 0.05 + i * 2) * 0.3 + 1) % 1)) - W * 0.35;
+    const y = H * (0.5 + Math.cos(t * 0.04 + i * 1.7) * 0.35) - W * 0.35;
+    b.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+  });
+}
+
+// ---------------------------------------------------------------- tooltip
+function showTip(sp, ev) {
+  let html;
+  if (sp.kind === "t") {
+    const tr = D.tracks[sp.ix], s = tStat[sp.ix];
+    html = `<b>${esc(tr[0])}</b><br>${esc(D.artists[tr[1]])}<br><span class="m">${fmtN(s.plays)} plays · ${hrs(s.secs)}` +
+      (s.first < Infinity ? `<br>First heard ${dstr(s.first)}` : "") + (String(tr[2]).startsWith("demo") ? "" : "<br>Click to open in Spotify") + "</span>";
+  } else {
+    const s = aStat[sp.ix];
+    html = `<b>${esc(D.artists[sp.ix])}</b><br><span class="m">${fmtN(s.plays)} plays · ${hrs(s.secs)}</span>`;
+  }
+  $("tip").innerHTML = html; $("tip").style.display = "block"; moveTip(ev); hovering = true;
+}
+function moveTip(ev) {
+  const tip = $("tip"), w = tip.offsetWidth, h = tip.offsetHeight;
+  let x = ev.clientX + 16, y = ev.clientY + 16;
+  if (x + w > W - 8) x = ev.clientX - w - 16; if (y + h > H - 8) y = ev.clientY - h - 16;
+  tip.style.left = x + "px"; tip.style.top = y + "px";
+}
+function hideTip() { $("tip").style.display = "none"; hovering = false; }
+
+// ---------------------------------------------------------------- the show
+let scenes = [], si = 0, stepI = 0, stepList = [], stepStart = 0, paused = false, hovering = false, pausedAt = 0;
+
+function buildNav() {
+  $("nav").innerHTML = scenes.map((s, i) => `<button class="scene" data-i="${i}"><div class="bar"><i></i></div><span>${s.name}</span></button>`).join("");
+  $("nav").querySelectorAll("button").forEach(b => b.onclick = () => go(+b.dataset.i));
+}
+function go(i) {
+  scenes[si]?.exit?.();
+  si = (i + scenes.length) % scenes.length;
+  stepList = scenes[si].steps();
+  stepI = 0; startStep();
+  $("nav").querySelectorAll("button").forEach((b, j) => { b.classList.toggle("on", j === si); b.querySelector("i").style.width = j < si ? "100%" : "0"; });
+}
+function startStep() {
+  stepStart = performance.now();
+  scenes[si].enter?.(stepList[stepI], stepI);
+}
+function advance() {
+  if (stepI + 1 < stepList.length) { stepI++; startStep(); }
+  else go(si + 1);
+}
+
+let last = performance.now(), t0 = last;
+function frame(now) {
+  const elapsed = now - last, dt = Math.min(48, elapsed) / 16.667; last = now;
+  const t = (now - t0) / 1000 * (reduceMotion ? 0.3 : 1);
+  const sc = scenes[si];
+  if (!paused && !hovering) {
+    if (now - stepStart > sc.stepMs) advance();
+  } else stepStart += elapsed;   // paused (or pointing at a cover): the clock stands still
+  const k = Math.min(1, (now - stepStart) / sc.stepMs);
+  const bar = $("nav").querySelectorAll("i")[si];
+  if (bar) bar.style.width = `${((stepI + k) / stepList.length) * 100}%`;
+
+  for (const sp of sprites.values()) sp.used = false;
+  sc.frame(t, stepList[stepI], stepI, k);
+  for (const sp of sprites.values()) if (!sp.used) star(sp, t);
+
+  // Gentle push-apart between the visible ones, so covers never sit on top of each other.
+  const vis = [...sprites.values()].filter(s => s.used && s.to > 0.3);
+  for (let i = 0; i < vis.length; i++) for (let j = i + 1; j < vis.length; j++) {
+    const a = vis[i], b = vis[j], dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1;
+    const min = (a.s + b.s) / 2 * 1.06;
+    if (d < min) { const push = (min - d) / d * 0.2 * dt; a.x -= dx * push; a.y -= dy * push; b.x += dx * push; b.y += dy * push; }
+  }
+  // Springs: every sprite swims towards its target, with a little wobble of its own.
+  const K = 0.018, damp = Math.pow(0.86, dt), wob = reduceMotion ? 0 : 1;
+  for (const sp of sprites.values()) {
+    const wx = Math.sin(t * 0.7 + sp.ph) * sp.ts * 0.04 * wob, wy = Math.cos(t * 0.55 + sp.ph * 1.7) * sp.ts * 0.04 * wob;
+    sp.vx = (sp.vx + (sp.tx + wx - sp.x) * K * dt) * damp;
+    sp.vy = (sp.vy + (sp.ty + wy - sp.y) * K * dt) * damp;
+    sp.x += sp.vx * dt; sp.y += sp.vy * dt;
+    sp.s += (sp.ts - sp.s) * (1 - Math.pow(0.9, dt));
+    sp.o += (sp.to - sp.o) * (1 - Math.pow(0.92, dt));
+    const tilt = Math.max(-8, Math.min(8, sp.vx * 0.6));      // lean into the motion
+    sp.el.style.transform = `translate3d(${(sp.x - BASE / 2).toFixed(1)}px, ${(sp.y - BASE / 2).toFixed(1)}px, 0) scale(${(sp.s / BASE).toFixed(4)}) rotate(${tilt.toFixed(2)}deg)`;
+    sp.el.style.opacity = sp.o.toFixed(3);
+    const z = Math.round(sp.ts * (sp.to > 0.5 ? 1 : 0.1));
+    if (sp.z !== z) { sp.el.style.zIndex = z; sp.z = z; }
+    sp.el.style.pointerEvents = sp.o > 0.3 ? "auto" : "none";
+  }
+  // Floating name next to the highlighted song in the universe.
+  const spot = $("spot");
+  if (sc.name === "Universe" && spotSprite) {
+    const tr = D.tracks[spotSprite.ix];
+    spot.innerHTML = `${esc(tr[0])}<small>${esc(D.artists[tr[1]])} · ${fmtN(tStat[spotSprite.ix].plays)} plays</small>`;
+    const right = spotSprite.x < W * 0.6;
+    spot.style.transform = `translate(${right ? spotSprite.x + spotSprite.s / 2 + 18 : spotSprite.x - spotSprite.s / 2 - 18 - spot.offsetWidth}px, ${spotSprite.y - 24}px)`;
+    spot.style.opacity = 1;
+  } else spot.style.opacity = 0;
+  ambient(t);
+  requestAnimationFrame(frame);
+}
+
+async function refreshCovers() {
+  try {
+    const c = await (await fetch("/api/covers")).json();
+    COV = { t: c.t || {}, a: c.a || {} };
+    for (const sp of sprites.values()) setImage(sp);
+    if (c.progress?.running) setTimeout(refreshCovers, 4000);   // covers pop in as they download
+  } catch {}
+}
+
+addEventListener("resize", () => { W = innerWidth; H = innerHeight; });
+addEventListener("keydown", e => {
+  if (e.key === "ArrowRight") advance();
+  else if (e.key === "ArrowLeft") go(si - 1);
+  else if (e.key === " ") { e.preventDefault(); togglePause(); }
+});
+function togglePause() { paused = !paused; $("pause").textContent = paused ? "Play" : "Pause"; }
+$("pause").onclick = togglePause;
+$("full").onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+
+(async function start() {
+  try { D = await (await fetch("/api/data")).json(); } catch (e) { $("loading").textContent = "Could not load your data: " + e; return; }
+  if (D.demo) $("demo").innerHTML = D.empty_real
+    ? "<b>Demo:</b> a made-up listener. No plays found yet, so start the logger or add your Spotify history and reload."
+    : "<b>Demo:</b> a made-up listener with made-up covers.";
+  crunch();
+  await refreshCovers();
+  setTimeout(refreshCovers, 3000);
+  setInterval(refreshCovers, 60000);
+  scenes = SCENES.filter(s => s.ok());
+  $("loading").remove();
+  if (!scenes.length) { caption("Your music", "Nothing to show yet", "Play some music with the logger running, then reload."); return; }
+  // Create every sprite up front at a random spot, so the first scene flies them in.
+  topTracks.slice(0, 54).forEach(t => sprite("t", t));
+  buildNav(); go(0);
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
