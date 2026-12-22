@@ -27,8 +27,10 @@ minutes) it is counted once. All times are stored in UTC; the page shows
 them in your computer's time zone.
 """
 import argparse
+import hmac
 import json
 import os
+import time
 import random
 import sqlite3
 import sys
@@ -38,7 +40,7 @@ import zipfile
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 import covers
 
@@ -46,7 +48,28 @@ HERE = Path(__file__).resolve().parent          # .../adaptive-music/taste
 REPO = HERE.parent
 INBOX = HERE / "inbox"
 MUSIC_DB = REPO / "data" / "listening.db"
-PORT = int(os.environ.get("TASTE_PORT", "8790"))
+
+
+def setting(name, default=None):
+    """From the environment, else from the repo's .env file (no packages needed)."""
+    if os.environ.get(name):
+        return os.environ[name]
+    try:
+        for line in (REPO / ".env").read_text(encoding="utf-8").splitlines():
+            key, _, value = line.partition("=")
+            if key.strip() == name:
+                return value.strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return default
+
+
+PORT = int(setting("TASTE_PORT", "8790"))
+# 127.0.0.1 = this computer only (the default). On the Pi it is 0.0.0.0, so phones on
+# the home Wi-Fi can open it; then every request needs TASTE_KEY (in the link or a cookie).
+HOST = setting("TASTE_HOST", "127.0.0.1")
+KEY = setting("TASTE_KEY")
+CACHE_S = 60             # re-read the database at most once a minute
 
 MIN_PLAY_S = 30          # shorter plays are kept for skip stats but not counted as "listened"
 SAME_PLAY_S = 180        # history and logger starts this close = the same play
@@ -237,6 +260,16 @@ def build_payload():
     return payload
 
 
+_cache = {"at": 0, "payload": None}
+
+
+def cached_payload():
+    """build_payload() reads every snapshot; on the Pi, do that at most once a minute."""
+    if _cache["payload"] is None or time.time() - _cache["at"] > CACHE_S:
+        _cache["payload"], _cache["at"] = build_payload(), time.time()
+    return _cache["payload"]
+
+
 def now_playing(demo=False):
     """The logger's latest snapshot: what is playing now (or was last)."""
     if demo:
@@ -372,7 +405,32 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _allowed(self):
+        """On the home network, only someone with the key gets in."""
+        if self.client_address[0] in ("127.0.0.1", "::1") or HOST in ("127.0.0.1", "localhost"):
+            return True
+        url = urlparse(self.path)
+        given = (parse_qs(url.query).get("key") or [""])[0]
+        if KEY and given and hmac.compare_digest(given, KEY):
+            # Remember it in a cookie so the address bar no longer needs it.
+            self.send_response(303)
+            self.send_header("Location", url.path or "/")
+            self.send_header("Set-Cookie", f"taste_key={KEY}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return None
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            name, _, value = part.strip().partition("=")
+            if KEY and name == "taste_key" and hmac.compare_digest(value, KEY):
+                return True
+        self._send(403, b"Open the board with the link that has ?key= in it "
+                        b"(run: bash pi/taste_service.sh on the Pi to see it).", "text/plain; charset=utf-8")
+        return False
+
     def do_GET(self):
+        ok = self._allowed()
+        if not ok:
+            return
         path = urlparse(self.path).path
         if path in ("/", "/index.html"):
             return self._send(200, (HERE / "live.html").read_bytes(), "text/html; charset=utf-8")
@@ -396,7 +454,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.wfile.write(body)
         if path == "/api/data":
             with self.lock:
-                payload = demo_payload() if self.demo_only else build_payload()
+                payload = demo_payload() if self.demo_only else cached_payload()
             if not self.demo_only and not payload["plays"]:
                 demo = demo_payload()
                 demo["status"] = payload["status"]
@@ -420,7 +478,10 @@ class Handler(BaseHTTPRequestHandler):
 def serve(demo_only=False, open_browser=True):
     Handler.demo_only = demo_only
     try:
-        server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)  # this computer only
+        if HOST not in ("127.0.0.1", "localhost") and not KEY:
+            print("TASTE_HOST opens the board to the network, so TASTE_KEY must be set too.")
+            return
+        server = ThreadingHTTPServer((HOST, PORT), Handler)
     except OSError as e:
         print(f"Port {PORT} is busy ({e}). Is the board already open? Try http://127.0.0.1:{PORT}")
         return

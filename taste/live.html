@@ -2,7 +2,12 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="My music">
+<meta name="theme-color" content="#07070b">
 <title>Your music, alive</title>
 <style>
   :root { --text: #f4f4f6; --muted: rgba(244,244,246,.66); --page: #07070b; }
@@ -64,7 +69,7 @@
   #tip b { font-size: 15px; }
   #tip .m { color: var(--muted); }
   #loading { position: fixed; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 15px; }
-  @media (max-width: 700px) { #caption { left: 22px; bottom: 86px; } #nav { left: 22px; right: 22px; } #nav button.scene span { display: none; } }
+  @media (max-width: 700px) { #full, #demo { display: none; } #caption { left: 22px; bottom: 86px; } #nav { left: 22px; right: 22px; } #nav button.scene span { display: none; } }
 </style>
 </head>
 <body>
@@ -300,7 +305,9 @@ function caption(kicker, title, line) {
 // ---------------------------------------------------------------- scenes
 // Each scene: name, steps (list), stepMs, enter(step, i) for captions/one-off
 // changes, frame(t, step, i, k) to place sprites every frame (k = 0..1 within the step).
-const geo = () => ({ cx: W * 0.5, cy: H * 0.4, R: Math.min(W * 0.4, H * 0.3), m: Math.min(W, H) });
+// sx / sy stretch round layouts to the screen: wide on a laptop, tall on a phone held upright.
+const geo = () => ({ cx: W * 0.5, cy: H * (W >= H ? 0.4 : 0.34), R: Math.min(W * 0.4, H * 0.3), m: Math.min(W, H),
+                     sx: W >= H ? 1 : 0.72, sy: W >= H ? 1 : 1.15 });
 let STORY = {};
 let spotSprite = null;
 
@@ -316,7 +323,7 @@ const SCENES = [
       spotSprite = sprite("t", step);
     },
     frame(t) {
-      const { cx, cy, R, m } = geo();
+      const { cx, cy, R, m, sx, sy } = geo();
       const list = topTracks.slice(0, 54), max = Math.sqrt(tStat[list[0]].secs);
       const raw = ti => m * (0.045 + 0.12 * Math.sqrt(tStat[ti].secs) / max);
       // Spread them so their total area fits (with some air) inside the stage, then let them swirl slowly.
@@ -327,7 +334,7 @@ const SCENES = [
         const sp = sprite("t", ti), a = i * 2.39996 + t * 0.018, r = c * Math.sqrt(i + 0.3);
         const size = sizeOf(ti);
         const boost = sp === spotSprite ? 1.35 : 1;
-        place(sp, cx + Math.cos(a) * r * 1.2, cy + Math.sin(a) * r * 0.85, size * boost);
+        place(sp, cx + Math.cos(a) * r * 1.2 * sx, cy + Math.sin(a) * r * 0.85 * sy, size * boost);
       });
     },
   },
@@ -414,16 +421,16 @@ const SCENES = [
         `<b>${hrs(s.secs)}</b> together, ${fmtN(s.plays)} plays.` + (i === 0 && topArtists[1] !== undefined ? ` Then ${esc(D.artists[topArtists[1]])} and ${esc(D.artists[topArtists[2]])}.` : ""));
     },
     frame(t, a) {
-      const { cx, cy, m } = geo(), list = topArtists.slice(0, 9), max = Math.sqrt(aStat[list[0]].secs);
+      const { cx, cy, m, sx, sy } = geo(), list = topArtists.slice(0, 9), max = Math.sqrt(aStat[list[0]].secs);
       list.forEach((ai, r) => {
         const sp = sprite("a", ai);
         const size = m * (0.08 + 0.12 * Math.sqrt(aStat[ai].secs) / max) * (ai === a ? 1.25 : 1);
         if (r === 0) place(sp, cx, cy - m * 0.07, size);
         else {
           const ring = r <= 4 ? 0.24 : 0.37, ang = r * 1.7 + t * (r <= 4 ? 0.06 : -0.04);
-          place(sp, cx + Math.cos(ang) * m * ring * 1.9, cy - m * 0.07 + Math.sin(ang) * m * ring * 0.62, size, ai === a ? 1 : 0.85);
+          place(sp, cx + Math.cos(ang) * m * ring * 1.9 * sx * sx, cy - m * 0.07 + Math.sin(ang) * m * ring * 0.62 * sy * sy, size, ai === a ? 1 : 0.85);
         }
-        sp.el.classList.add("labelled");
+        sp.el.classList.toggle("labelled", W >= H || ai === a);   // upright phone: only the one in focus
         sp.name.style.fontSize = `${(19 * BASE / Math.max(20, sp.s)).toFixed(1)}px`;   // same text size for every bubble
         sp.name.innerHTML = `${esc(D.artists[ai])}<small>${hrs(aStat[ai].secs)}</small>`;
       });

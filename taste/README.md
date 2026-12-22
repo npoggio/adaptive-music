@@ -15,6 +15,15 @@ python taste/taste.py status   # what the board can see
 python taste/taste.py covers   # download covers now (also happens by itself)
 ```
 
+**On the Raspberry Pi (open it from your phone):** from the laptop run
+`powershell -ExecutionPolicy Bypass -File pi\taste_to_pi.ps1 -PiHost npoggio02@nicos-pi.local`.
+It copies the board to the Pi, starts it as the `adaptive-music-taste` service
+(port 8790, open to your home Wi-Fi) and prints a link with a secret `?key=`.
+Open that link once on your phone; after that the key is remembered. Without the
+key the board answers "forbidden", so others on the same Wi-Fi can't see it.
+On the Pi the board reads the live database, so "Now" shows what is playing.
+Run `bash pi/taste_service.sh` on the Pi to see the link again.
+
 No pip packages needed. The server listens on 127.0.0.1, so only this computer
 can open it. Until real plays exist, the board shows demo data with a banner.
 Reload the page to pick up new plays.
