@@ -35,6 +35,9 @@ UNIT
 sudo systemctl daemon-reload
 sudo systemctl enable -q adaptive-music-taste
 sudo systemctl restart adaptive-music-taste
+# The check-in service keeps events.py loaded (evening review): reload it so it
+# also leaves the board's songs out.
+sudo systemctl try-restart adaptive-music-checkin
 sleep 3
 echo "adaptive-music-taste: $(systemctl is-active adaptive-music-taste || true)"
 echo

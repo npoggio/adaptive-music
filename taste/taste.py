@@ -120,7 +120,10 @@ def logger_plays(conn):
             plays.append(current)
         current = None
 
-    for e in events.derive(snaps):
+    derived = events.derive(snaps)
+    if hasattr(events, "drop_board_plays"):   # leave out songs the board itself started
+        derived = events.drop_board_plays(derived, events.board_intervals(conn))
+    for e in derived:
         at = datetime.fromisoformat(e["at_utc"])
         detail = json.loads(e["detail"] or "{}")
         kind = e["type"]
@@ -171,6 +174,11 @@ def inbox_history():
 
 
 def history_plays(conn):
+    """Extended-history plays, minus the ones the board started (see not_board)."""
+    return not_board(_history_plays(conn), board_intervals(conn))
+
+
+def _history_plays(conn):
     rows = []
     if conn is not None and has_table(conn, "history_plays"):
         rows = [dict(r) for r in conn.execute("SELECT * FROM history_plays")]
@@ -268,8 +276,7 @@ def pack(plays, checkins, demo=False):
 def build_payload():
     conn = open_music_db()
     try:
-        board = board_intervals(conn)
-        logged, history = not_board(logger_plays(conn), board), not_board(history_plays(conn), board)
+        logged, history = logger_plays(conn), history_plays(conn)   # both leave out board plays
         plays = merge(history, logged)
         payload = pack(plays, read_checkins(conn))
     finally:
