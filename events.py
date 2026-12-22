@@ -15,7 +15,12 @@ Event types
   stop           the Spotify device went inactive while a track was loaded
   volume_change  device volume changed
   device_change  playback moved to another device
-  gap            the logger was not running (or the PC slept) for a while
+  gap            the logger was not running (or the PC slept) for a while,
+                 or (detail board=true) the taste board's "Play along" was playing
+
+Songs the taste board started itself ("Play along", logged in the board_playback
+table) are left out: they are not your own choices, and the board switching to
+the next one is not a skip. The raw snapshots keep them.
 """
 import json
 from datetime import datetime, timezone
@@ -135,9 +140,47 @@ def derive(snapshots):
     return events
 
 
+BOARD_MARGIN_S = 10   # the logger sees a change up to one poll (plus a bit) late
+
+
+def board_intervals(conn):
+    """[(track_id, start, end)] for songs the taste board started, as UTC epoch seconds."""
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'board_playback'").fetchone():
+        return []
+    out = []
+    for track_id, started, stopped in conn.execute(
+            "SELECT track_id, started_at_utc, stopped_at_utc FROM board_playback"):
+        start = parse_utc(started).timestamp()
+        # No stop time: the board was closed while the song played; assume it ran to its end.
+        end = parse_utc(stopped).timestamp() if stopped else start + 900
+        out.append((track_id, start - BOARD_MARGIN_S, end + BOARD_MARGIN_S))
+    return out
+
+
+def drop_board_plays(events, board):
+    """Remove the events of board-started songs; put one 'gap' (board=true) in their place,
+    so nothing reads a pair or a skip across them."""
+    if not board:
+        return events
+    out, in_board = [], False
+    for e in events:
+        t = parse_utc(e["at_utc"]).timestamp()
+        hit = e["track_id"] is not None and any(
+            e["track_id"] == tid and s <= t <= end for tid, s, end in board)
+        if hit:
+            if not in_board:
+                out.append({"at_utc": e["at_utc"], "type": "gap", "track_id": None, "track_name": None,
+                            "artists": None, "detail": json.dumps({"board": True, "seconds": 0})})
+            in_board = True
+            continue
+        in_board = False
+        out.append(e)
+    return out
+
+
 def rebuild(conn):
     rows = [dict(r) for r in conn.execute("SELECT * FROM snapshots ORDER BY id")]
-    events = derive(rows)
+    events = drop_board_plays(derive(rows), board_intervals(conn))
     conn.executescript(SCHEMA)
     conn.executemany(
         "INSERT INTO events (at_utc, type, track_id, track_name, artists, detail) "

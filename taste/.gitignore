@@ -1,3 +1,5 @@
 # Your listening history never goes into git.
 inbox/*
 !inbox/README.txt
+# Downloaded covers (re-fetched automatically).
+data/

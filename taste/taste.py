@@ -5,9 +5,12 @@ are an extra layer (the mood clock).
 
 Run from the repo folder (any Python 3.10+, no pip packages needed):
 
-  python taste/taste.py              open the board on http://127.0.0.1:8790
+  python taste/taste.py              open the animated board on http://127.0.0.1:8790
+                                     (the charts are at http://127.0.0.1:8790/stats)
   python taste/taste.py demo         try it with made-up listening data
   python taste/taste.py status       print what the board can see
+  python taste/taste.py covers       download album covers / artist pictures now
+                                     (the server also does this in the background)
 
 Where the plays come from (all read only; this script never writes to them):
 
@@ -24,8 +27,10 @@ minutes) it is counted once. All times are stored in UTC; the page shows
 them in your computer's time zone.
 """
 import argparse
+import hmac
 import json
 import os
+import time
 import random
 import sqlite3
 import sys
@@ -35,13 +40,37 @@ import zipfile
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, unquote, urlparse
+
+import covers
+import previews
 
 HERE = Path(__file__).resolve().parent          # .../adaptive-music/taste
 REPO = HERE.parent
 INBOX = HERE / "inbox"
 MUSIC_DB = REPO / "data" / "listening.db"
-PORT = int(os.environ.get("TASTE_PORT", "8790"))
+
+
+def setting(name, default=None):
+    """From the environment, else from the repo's .env file (no packages needed)."""
+    if os.environ.get(name):
+        return os.environ[name]
+    try:
+        for line in (REPO / ".env").read_text(encoding="utf-8").splitlines():
+            key, _, value = line.partition("=")
+            if key.strip() == name:
+                return value.strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return default
+
+
+PORT = int(setting("TASTE_PORT", "8790"))
+# 127.0.0.1 = this computer only (the default). On the Pi it is 0.0.0.0, so phones on
+# the home Wi-Fi can open it; then every request needs TASTE_KEY (in the link or a cookie).
+HOST = setting("TASTE_HOST", "127.0.0.1")
+KEY = setting("TASTE_KEY")
+CACHE_S = 60             # re-read the database at most once a minute
 
 MIN_PLAY_S = 30          # shorter plays are kept for skip stats but not counted as "listened"
 SAME_PLAY_S = 180        # history and logger starts this close = the same play
@@ -92,7 +121,10 @@ def logger_plays(conn):
             plays.append(current)
         current = None
 
-    for e in events.derive(snaps):
+    derived = events.derive(snaps)
+    if hasattr(events, "drop_board_plays"):   # leave out songs the board itself started
+        derived = events.drop_board_plays(derived, events.board_intervals(conn))
+    for e in derived:
         at = datetime.fromisoformat(e["at_utc"])
         detail = json.loads(e["detail"] or "{}")
         kind = e["type"]
@@ -143,6 +175,11 @@ def inbox_history():
 
 
 def history_plays(conn):
+    """Extended-history plays, minus the ones the board started (see not_board)."""
+    return not_board(_history_plays(conn), board_intervals(conn))
+
+
+def _history_plays(conn):
     rows = []
     if conn is not None and has_table(conn, "history_plays"):
         rows = [dict(r) for r in conn.execute("SELECT * FROM history_plays")]
@@ -164,6 +201,25 @@ def history_plays(conn):
             "chosen": None if reason is None else reason not in ("trackdone", "appload"),
         })
     return plays
+
+
+def board_intervals(conn):
+    """{track_id: [(start, end), ...]} for songs the board itself started ("Play along")."""
+    out = {}
+    if conn is None or not has_table(conn, "board_playback"):
+        return out
+    for r in conn.execute("SELECT track_id, started_at_utc, stopped_at_utc FROM board_playback"):
+        start = datetime.fromisoformat(r["started_at_utc"]).timestamp()
+        end = datetime.fromisoformat(r["stopped_at_utc"]).timestamp() if r["stopped_at_utc"] else start + 900
+        out.setdefault(r["track_id"], []).append((start, end))
+    return out
+
+
+def not_board(plays, board):
+    """Drop plays the board started: same song, overlapping a board_playback row.
+    (A play's start is back-dated by where in the song it began, hence the 10 min margin.)"""
+    return [p for p in plays
+            if not any(s - 600 <= p["start"].timestamp() <= e for s, e in board.get(p["track_id"], ()))]
 
 
 def merge(history, logged):
@@ -200,7 +256,7 @@ def pack(plays, checkins, demo=False):
                 artist_ix[artist] = len(artists)
                 artists.append(artist)
             track_ix[key] = len(tracks)
-            tracks.append([name or "Unknown", artist_ix[artist]])
+            tracks.append([name or "Unknown", artist_ix[artist], tid])
         return track_ix[key]
 
     packed = []
@@ -221,7 +277,7 @@ def pack(plays, checkins, demo=False):
 def build_payload():
     conn = open_music_db()
     try:
-        logged, history = logger_plays(conn), history_plays(conn)
+        logged, history = logger_plays(conn), history_plays(conn)   # both leave out board plays
         plays = merge(history, logged)
         payload = pack(plays, read_checkins(conn))
     finally:
@@ -230,6 +286,42 @@ def build_payload():
     payload["status"] = {"logged": len(logged), "history": len(history), "plays": len(plays),
                          "inbox_path": str(INBOX), "db_found": MUSIC_DB.exists()}
     return payload
+
+
+# Songs the board started on Spotify in an earlier version ("Play along" through
+# Spotify, 2026-12-22) are in the board_playback table; they stay left out above.
+# Play along now uses in-page previews (previews.py), which never touch Spotify.
+
+_cache = {"at": 0, "payload": None}
+
+
+def cached_payload():
+    """build_payload() reads every snapshot; on the Pi, do that at most once a minute."""
+    if _cache["payload"] is None or time.time() - _cache["at"] > CACHE_S:
+        _cache["payload"], _cache["at"] = build_payload(), time.time()
+    return _cache["payload"]
+
+
+def now_playing(demo=False):
+    """The logger's latest snapshot: what is playing now (or was last)."""
+    if demo:
+        return {"demo": True}
+    conn = open_music_db()
+    if conn is None or not has_table(conn, "snapshots"):
+        return {}
+    try:
+        last = conn.execute("SELECT polled_at_utc, is_playing, track_id, track_name, artists, progress_ms, "
+                            "duration_ms FROM snapshots WHERE track_id IS NOT NULL ORDER BY id DESC LIMIT 1").fetchone()
+        newest = conn.execute("SELECT polled_at_utc FROM snapshots ORDER BY id DESC LIMIT 1").fetchone()
+    finally:
+        conn.close()
+    if not last:
+        return {}
+    out = dict(last)
+    out["artist"] = first_artist(out.pop("artists"))
+    out["at"] = int(datetime.fromisoformat(out.pop("polled_at_utc")).timestamp())
+    out["logger_seen"] = int(datetime.fromisoformat(newest[0]).timestamp())
+    return out
 
 
 def workout_payload(demo_only=False):
@@ -345,18 +437,78 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _allowed(self):
+        """On the home network, only someone with the key gets in."""
+        if self.client_address[0] in ("127.0.0.1", "::1") or HOST in ("127.0.0.1", "localhost"):
+            return True
+        url = urlparse(self.path)
+        given = (parse_qs(url.query).get("key") or [""])[0]
+        if KEY and given and hmac.compare_digest(given, KEY):
+            # Remember it in a cookie so the address bar no longer needs it.
+            self.send_response(303)
+            self.send_header("Location", url.path or "/")
+            self.send_header("Set-Cookie", f"taste_key={KEY}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return None
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            name, _, value = part.strip().partition("=")
+            if KEY and name == "taste_key" and hmac.compare_digest(value, KEY):
+                return True
+        self._send(403, b"Open the board with the link that has ?key= in it "
+                        b"(run: bash pi/taste_service.sh on the Pi to see it).", "text/plain; charset=utf-8")
+        return False
+
     def do_GET(self):
+        ok = self._allowed()
+        if not ok:
+            return
         path = urlparse(self.path).path
         if path in ("/", "/index.html"):
+            return self._send(200, (HERE / "live.html").read_bytes(), "text/html; charset=utf-8")
+        if path == "/stats":
             return self._send(200, (HERE / "board.html").read_bytes(), "text/html; charset=utf-8")
+        if path == "/api/covers":
+            body = {"demo": self.demo_only, "progress": covers.progress,
+                    **({"t": {}, "a": {}} if self.demo_only else covers.available())}
+            return self._send(200, json.dumps(body).encode(), "application/json")
+        if path == "/api/now":
+            return self._send(200, json.dumps(now_playing(self.demo_only)).encode(), "application/json")
+        if path == "/api/preview":
+            q = parse_qs(urlparse(self.path).query)
+            arg = lambda k: (q.get(k) or [""])[0][:200]
+            url = None if self.demo_only or not arg("name") else previews.preview(arg("id"), arg("name"), arg("artist"))
+            return self._send(200, json.dumps({"url": url}).encode(), "application/json")
+        if path.startswith("/previews/"):
+            f = previews.file_path(unquote(path[len("/previews/"):]))
+            if f:
+                body = f.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "audio/mp4")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "max-age=604800")
+                self.end_headers()
+                return self.wfile.write(body)
+        if path.startswith("/covers/"):
+            f = covers.file_path(unquote(path[len("/covers/"):]))
+            if f:
+                self.send_response(200)
+                body = f.read_bytes()
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "max-age=604800")
+                self.end_headers()
+                return self.wfile.write(body)
         if path == "/api/data":
             with self.lock:
-                payload = demo_payload() if self.demo_only else build_payload()
+                payload = demo_payload() if self.demo_only else cached_payload()
             if not self.demo_only and not payload["plays"]:
                 demo = demo_payload()
                 demo["status"] = payload["status"]
                 demo["empty_real"] = True
                 payload = demo
+            elif not self.demo_only:
+                covers.fetch_in_background(covers.wanted(payload, MUSIC_DB), log=lambda m: None)
             body = json.dumps(payload, separators=(",", ":")).encode()
             return self._send(200, body, "application/json")
         if path == "/api/workouts":
@@ -373,12 +525,15 @@ class Handler(BaseHTTPRequestHandler):
 def serve(demo_only=False, open_browser=True):
     Handler.demo_only = demo_only
     try:
-        server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)  # this computer only
+        if HOST not in ("127.0.0.1", "localhost") and not KEY:
+            print("TASTE_HOST opens the board to the network, so TASTE_KEY must be set too.")
+            return
+        server = ThreadingHTTPServer((HOST, PORT), Handler)
     except OSError as e:
         print(f"Port {PORT} is busy ({e}). Is the board already open? Try http://127.0.0.1:{PORT}")
         return
     url = f"http://127.0.0.1:{PORT}/"
-    print(f"Music taste board: {url}   (Ctrl+C to stop)")
+    print(f"Music taste board: {url}   charts: {url}stats   (Ctrl+C to stop)")
     if open_browser:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
     try:
@@ -399,15 +554,23 @@ def print_status():
         last = datetime.fromtimestamp(p["plays"][-1][0]).strftime("%Y-%m-%d")
         print(f"From {first} to {last}, {len(p['artists'])} artists, {len(p['tracks'])} songs")
     print(f"Answered check-ins: {len(p['checkins'])}")
+    c = covers.available()
+    print(f"Cached covers: {len(c['t'])} songs, {len(c['a'])} artists ({covers.COVER_DIR})")
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", nargs="?", default="serve", choices=["serve", "status", "demo"])
+    ap.add_argument("command", nargs="?", default="serve", choices=["serve", "status", "demo", "covers"])
     ap.add_argument("--no-browser", action="store_true")
     args = ap.parse_args()
     if args.command == "status":
         return print_status()
+    if args.command == "covers":
+        items = covers.wanted(build_payload(), MUSIC_DB)
+        print(f"Looking up {len(items)} covers (already cached ones are skipped)...")
+        covers.fetch(items)
+        c = covers.available()
+        return print(f"Done. Cached: {len(c['t'])} songs, {len(c['a'])} artists.")
     serve(demo_only=args.command == "demo", open_browser=not args.no_browser)
 
 

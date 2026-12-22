@@ -99,6 +99,7 @@
     <button data-days="30">30 days</button><button data-days="90">90 days</button>
     <button data-days="365">1 year</button><button data-days="0">All time</button>
   </div>
+  <a href="/" style="margin-left:auto;color:var(--text-primary);border:1px solid var(--border);border-radius:999px;padding:6px 14px;text-decoration:none">← Animated view</a>
 </header>
 
 <main>
@@ -365,7 +366,7 @@ function renderSpiral(R) {
     ctx.lineTo(c + (Rout + 4) * Math.cos(a), c + (Rout + 4) * Math.sin(a)); ctx.stroke();
     ctx.fillStyle = css("--text-secondary"); ctx.font = "11px system-ui, sans-serif";
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
-    const label = new Date(2000, 0, 1, h).toLocaleTimeString(undefined, { hour: "numeric" });
+    const label = `${h % 12 || 12} ${h < 12 ? "AM" : "PM"}`;
     ctx.fillText(label, c + (Rout + 22) * Math.cos(a), c + (Rout + 16) * Math.sin(a));
   }
   ctx.beginPath(); ctx.arc(c, c, R0, 0, 2 * Math.PI); ctx.stroke();
@@ -447,7 +448,7 @@ function renderDayShape(R) {
   }
   let axes = "";
   for (const v of [0, 0.5, 1]) axes += `<text x="${m.l - 6}" y="${y(v) + 4}" text-anchor="end">${v * 100}%</text>`;
-  for (const h of [0, 6, 12, 18, 23]) axes += `<text x="${x(h)}" y="${H - 6}" text-anchor="middle">${new Date(2000, 0, 1, h).toLocaleTimeString(undefined, { hour: "numeric" })}</text>`;
+  for (const h of [0, 6, 12, 18, 23]) axes += `<text x="${x(h)}" y="${H - 6}" text-anchor="middle">${`${h % 12 || 12} ${h < 12 ? "AM" : "PM"}`}</text>`;
   // Volume per hour as a faint strip on top, so empty hours read as empty
   const maxT = Math.max(...totals);
   let vol = totals.map((t, h) => `<rect x="${x(h) - 7}" y="${m.t - 6}" width="14" height="3" rx="1.5" fill="${css("--text-secondary")}" opacity="${0.1 + 0.8 * t / maxT}"/>`).join("");
@@ -602,7 +603,7 @@ function renderHeat(R) {
       cells += `<rect class="hc" data-w="${w}" data-h="${h}" x="${34 + h * cw}" y="${w * ch}" width="${cw - 2}" height="${ch - 2}" rx="3" fill="${fill}"/>`;
     }
   }
-  for (const h of [0, 6, 12, 18]) cells += `<text x="${34 + h * cw}" y="${H - 4}">${new Date(2000, 0, 1, h).toLocaleTimeString(undefined, { hour: "numeric" })}</text>`;
+  for (const h of [0, 6, 12, 18]) cells += `<text x="${34 + h * cw}" y="${H - 4}">${`${h % 12 || 12} ${h < 12 ? "AM" : "PM"}`}</text>`;
   const scale = ramp.map(c => `<span style="display:inline-block;width:18px;height:8px;border-radius:2px;background:${c};margin-right:2px"></span>`).join("");
   el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Heatmap by weekday and hour">${cells}</svg>
     <div class="hint">${isSkip ? "fewer skips" : "less"} ${scale} ${isSkip ? `more skips (up to ${pct(max)})` : `more (up to ${Math.round(max)} min)`}</div>`;
@@ -638,7 +639,7 @@ function renderMoods(R) {
   for (let h = 0; h < 24; h += 6) {
     const a = h / 24 * 2 * Math.PI - Math.PI / 2;
     g += `<line class="axis" x1="${c + r0 * Math.cos(a)}" y1="${c + r0 * Math.sin(a)}" x2="${c + r1 * Math.cos(a)}" y2="${c + r1 * Math.sin(a)}"/>`;
-    g += `<text x="${c + (r1 + 16) * Math.cos(a)}" y="${c + (r1 + 16) * Math.sin(a) + 4}" text-anchor="middle">${new Date(2000, 0, 1, h).toLocaleTimeString(undefined, { hour: "numeric" })}</text>`;
+    g += `<text x="${c + (r1 + 16) * Math.cos(a)}" y="${c + (r1 + 16) * Math.sin(a) + 4}" text-anchor="middle">${`${h % 12 || 12} ${h < 12 ? "AM" : "PM"}`}</text>`;
   }
   g += `<text x="${c}" y="${c - rad(2) + 12}" text-anchor="middle">energetic</text><text x="${c}" y="${c + 4}" text-anchor="middle">calm</text>`;
   M.forEach((m, i) => {
