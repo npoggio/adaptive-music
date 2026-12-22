@@ -113,19 +113,24 @@ def _fetch_one(kind, spotify_id, name, log, big=False):
         log(f"oEmbed failed for {kind} {name}: {e}")
     if not thumb:
         thumb = _api_thumb(kind, spotify_id)
-    if thumb and big:
-        # Spotify cover links differ only in a size code: ...00001e02... is 300px, ...0000b273... is 640px.
-        thumb = thumb.replace("00001e02", "0000b273")
     result = {"at": time.time(), "name": name if kind == "artist" else None}
     if thumb:
-        try:
-            data = _get(thumb)
-            fname = f"{kind[0]}_{spotify_id}.jpg"
-            COVER_DIR.mkdir(parents=True, exist_ok=True)
-            (COVER_DIR / fname).write_bytes(data)
-            result["file"] = fname
-        except (urllib.error.URLError, OSError) as e:
-            log(f"Download failed for {name}: {e}")
+        # Spotify cover links differ only in a size code: ...00001e02... is 300px, ...0000b273... is 640px.
+        urls = [thumb.replace("00001e02", "0000b273"), thumb] if big and "00001e02" in thumb else [thumb]
+        data = None
+        for url in urls:
+            try:
+                data = _get(url)
+                break
+            except (urllib.error.URLError, OSError) as e:
+                err = e
+        if data is None:
+            log(f"Download failed for {name}: {err}")
+            return True   # not saved: try again next time (network trouble is usually short)
+        fname = f"{kind[0]}_{spotify_id}.jpg"
+        COVER_DIR.mkdir(parents=True, exist_ok=True)
+        (COVER_DIR / fname).write_bytes(data)
+        result["file"] = fname
     with _lock:
         _load()[key] = result
         _save()
