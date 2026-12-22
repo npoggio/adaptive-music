@@ -16,6 +16,7 @@ and either `wanted` or `song_gives` filled in.
 """
 import argparse
 import statistics
+import time
 from datetime import datetime, timedelta, timezone
 
 from checkin import TRACK_FIELDS, ensure_schema, insert_checkin, track_context
@@ -30,7 +31,8 @@ MOODS = {
     "uplifted": {"uplifting", "happy", "joy"},
     "same": {"stay"},              # "keep me as I am"; only makes sense for `want`
 }
-SONG_FRESH_S = 60       # a snapshot this close before the tap shows the tagged song
+SONG_FRESH_S = 60       # music must have played this recently before the tap
+NEXT_POLL_S = 8         # the logger polls every 5 s, so its next look comes within this
 LOOKUP_MAX_H = 24       # after this, stop looking for a tag's song
 
 
@@ -48,13 +50,28 @@ def parse_tag(text):
 
 
 def song_from_snapshots(conn, at):
-    """The song the logger saw playing just before the tap, or None."""
-    row = conn.execute(
-        "SELECT * FROM snapshots WHERE polled_at_utc BETWEEN ? AND ? AND is_playing=1"
-        " AND track_id IS NOT NULL ORDER BY polled_at_utc DESC LIMIT 1",
-        ((at - timedelta(seconds=SONG_FRESH_S)).isoformat(timespec="milliseconds"),
-         at.isoformat(timespec="milliseconds"))).fetchone()
-    return dict(row) if row else None
+    """The song that was on at the moment of the tap, or None if nothing was playing.
+
+    Siri pauses the music while it listens, so the last snapshot often says
+    "paused": that still is the right song, as long as something was playing in
+    the last minute. If you skipped to a new song just before the tap, the
+    logger only sees it on its next poll, so we look at that one first.
+    """
+    def snapshots(start, end, order):
+        rows = conn.execute(
+            "SELECT * FROM snapshots WHERE polled_at_utc > ? AND polled_at_utc <= ?"
+            f" AND track_id IS NOT NULL ORDER BY polled_at_utc {order}",
+            (start.isoformat(timespec="milliseconds"), end.isoformat(timespec="milliseconds")))
+        return [dict(r) for r in rows]
+
+    before = snapshots(at - timedelta(seconds=SONG_FRESH_S), at, "DESC")
+    if not any(s["is_playing"] for s in before):
+        return None
+    for snap in snapshots(at, at + timedelta(seconds=NEXT_POLL_S), "ASC")[:1]:
+        started = parse_utc(snap["polled_at_utc"]) - timedelta(milliseconds=snap["progress_ms"] or 0)
+        if started <= at:
+            return snap
+    return before[0]
 
 
 def song_from_recent(items, at):
@@ -95,6 +112,9 @@ def song_from_recent(items, at):
 
 def store_tag(conn, field, mood, at):
     """Save one tag made at `at` (UTC datetime). Returns the song, or None if not known yet."""
+    # Give the logger time for one more look (see song_from_snapshots).
+    age = (datetime.now(timezone.utc) - at).total_seconds()
+    time.sleep(max(0, NEXT_POLL_S - age))
     song = song_from_snapshots(conn, at)
     when = at.isoformat(timespec="milliseconds")
     insert_checkin(conn, prompted_at_utc=when, answered_at_utc=when, source="tag",
