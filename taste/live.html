@@ -110,7 +110,8 @@ const fmtN = n => Math.round(n).toLocaleString();
 const hrs = s => s >= 36000 ? `${fmtN(s / 3600)} hours` : s >= 3600 ? `${(s / 3600).toFixed(1)} hours` : `${Math.round(s / 60)} minutes`;
 const dstr = (t, o = { month: "short", day: "numeric", year: "numeric" }) => new Date(t * 1000).toLocaleDateString(undefined, o);
 const hourOf = t => { const d = new Date(t * 1000); return d.getHours() + d.getMinutes() / 60; };
-const hourLabel = h => new Date(2000, 0, 1, h).toLocaleTimeString(undefined, { hour: "numeric" });
+// Always "8 AM" / "8 PM": some browser languages would show just "08".
+const hourLabel = h => `${h % 12 || 12} ${h < 12 ? "AM" : "PM"}`;
 const ago = s => s < 90 ? "just now" : s < 5400 ? `${Math.round(s / 60)} minutes ago` : s < 2 * DAY ? `${Math.round(s / 3600)} hours ago` : `${Math.round(s / DAY)} days ago`;
 const GEMS_FACTOR = { wonder: 0, transcendence: 0, tenderness: 0, nostalgia: 0, peacefulness: 0, power: 1, "joyful activation": 1, tension: 2, sadness: 2 };
 const FACTOR_GLOW = ["#5aa7ff", "#ff8a3d", "#2fd0ad"];
