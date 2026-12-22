@@ -61,6 +61,10 @@
         border-radius: 999px; padding: 7px 14px; font: 13px system-ui, sans-serif; text-decoration: none; cursor: pointer;
         backdrop-filter: blur(10px); }
   #top a:hover, #top button:hover { background: rgba(255,255,255,.2); }
+  #top button#playAlong.on { background: #1db954; border-color: #1db954; color: #04140a; font-weight: 600; max-width: 46vw;
+                             overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #toast { position: fixed; top: 70px; right: 26px; max-width: min(380px, 80vw); background: rgba(20,20,26,.9); border: 1px solid rgba(255,255,255,.16);
+           border-radius: 12px; padding: 10px 14px; font-size: 13px; opacity: 0; transition: opacity .4s; pointer-events: none; backdrop-filter: blur(10px); }
   #demo { position: fixed; top: 24px; left: 56px; font-size: 13px; color: var(--muted); max-width: 60vw; }
   #demo b { color: var(--text); }
   #tip { position: fixed; pointer-events: none; z-index: 9999; background: rgba(20,20,26,.86); backdrop-filter: blur(12px);
@@ -83,8 +87,9 @@
 <div id="caption"><div id="kicker"></div><div id="title"></div><div id="line"></div></div>
 <div id="nav"></div>
 <div id="demo"></div>
-<div id="top"><button id="pause" title="Space">Pause</button><button id="full">Full screen</button><a href="/stats">Charts</a></div>
+<div id="top"><button id="playAlong" hidden title="Plays the song each scene is about on your Spotify">♪ Play along</button><button id="pause" title="Space">Pause</button><button id="full">Full screen</button><a href="/stats">Charts</a></div>
 <div id="tip"></div>
+<div id="toast"></div>
 <div id="loading">Gathering your music…</div>
 
 <script>
@@ -158,6 +163,7 @@ function sprite(kind, ix) {
   el.addEventListener("mousemove", ev => moveTip(ev));
   el.addEventListener("mouseleave", hideTip);
   el.addEventListener("click", () => {
+    if (PA.on) { wantSong(kind === "t" ? ix : artistTop[ix]); return playTick(true); }   // play along: play the one you tap
     const id = kind === "t" ? D.tracks[ix][2] : null;
     if (id && !String(id).startsWith("demo")) open(`https://open.spotify.com/track/${id}`, "_blank");
   });
@@ -321,6 +327,7 @@ const SCENES = [
       caption("Your music universe", `${hrs(secs)} of music`,
         `<b>${fmtN(songs)}</b> songs by <b>${fmtN(artists)}</b> artists since ${dstr(span.start, { month: "long", year: "numeric" })}. The bigger the cover, the more you played it.`);
       spotSprite = sprite("t", step);
+      wantSong(step);
     },
     frame(t) {
       const { cx, cy, R, m, sx, sy } = geo();
@@ -349,6 +356,7 @@ const SCENES = [
         : "What you reach for at this hour.";
       caption("Your day in music", hourLabel(h), line);
       setSky(h);
+      wantSong(hr.songs[0]);
     },
     frame(t, h, i, k) {
       const { cx, cy, m } = geo();
@@ -368,6 +376,7 @@ const SCENES = [
     steps: () => STORY.time.steps,
     enter(step) {
       const [ti, n] = step.top[0];
+      wantSong(ti);
       caption("How your taste changed", STORY.time.label(step.k),
         `Song of the ${STORY.time.unit}: <b>${esc(D.tracks[ti][0])}</b> by ${esc(D.artists[D.tracks[ti][1]])} · ${n} plays`);
     },
@@ -399,6 +408,7 @@ const SCENES = [
         `${esc(D.artists[tr[1]])}. <b>${o.peak} plays in ${weeks === 1 ? "one week" : weeks + " weeks"}</b> (${dstr(o.from, { month: "short", day: "numeric" })} to ${dstr(o.to, { month: "short", day: "numeric", year: "numeric" })}). ` +
         (stillOn ? "Still on repeat." : o.after ? `Since then: only ${o.after} more.` : "Then it was gone."));
       setBlur(sprite("t", o.t));
+      wantSong(o.t);
     },
     frame(t, o, i, k) {
       const { cx, cy, m } = geo(), beat = 1 + 0.035 * Math.max(0, Math.sin(t * 7.3)) ** 6;   // a heartbeat pulse
@@ -417,6 +427,7 @@ const SCENES = [
     steps: () => topArtists.slice(0, 5),
     enter(a, i) {
       const s = aStat[a];
+      wantSong(artistTop[a]);
       caption("Your artists", `#${i + 1} ${esc(D.artists[a])}`,
         `<b>${hrs(s.secs)}</b> together, ${fmtN(s.plays)} plays.` + (i === 0 && topArtists[1] !== undefined ? ` Then ${esc(D.artists[topArtists[1]])} and ${esc(D.artists[topArtists[2]])}.` : ""));
     },
@@ -446,6 +457,7 @@ const SCENES = [
       caption("How your music makes you feel", md.emo[0].toUpperCase() + md.emo.slice(1),
         `${md.n} check-in${md.n === 1 ? "" : "s"}.` + (ex ? ` Songs like ${ex}.` : ""));
       showWords(md.emo);
+      wantSong(md.songs[0]);
     },
     frame(t, md) {
       const { cx, cy, m } = geo(), n = STORY.mood.length;
@@ -468,6 +480,7 @@ const SCENES = [
     ok: () => L.length > 0,
     steps: () => [0],
     async enter() {
+      wantSong(null);   // keep whatever is playing
       const recent = [], seen = new Set();
       for (let i = D.plays.length - 1; i >= 0 && recent.length < 8; i--) { const t = D.plays[i][2]; if (!seen.has(t)) { seen.add(t); recent.push(t); } }
       STORY.recent = recent;
@@ -572,6 +585,43 @@ function moveTip(ev) {
 }
 function hideTip() { $("tip").style.display = "none"; hovering = false; }
 
+// ---------------------------------------------------------------- play along
+// When switched on, the song a scene is about plays on your Spotify (through the
+// Pi or laptop running this board). At most one new song every PLAY_GAP_MS, so
+// fast scenes don't hammer Spotify. The server marks these plays so they never
+// count as your own listening.
+const PLAY_GAP_MS = 12000;
+const PA = { on: false, want: null, playing: null, last: 0, busy: false };
+function wantSong(ti) {   // scenes call this with the song they are about (or null)
+  PA.want = ti === undefined || ti === null || ti < 0 ? null : ti;
+}
+function toast(text) {
+  const t = $("toast"); t.textContent = text; t.style.opacity = 1;
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => { t.style.opacity = 0; }, 6000);
+}
+async function playTick(force = false) {
+  if (!PA.on || PA.busy || PA.want === null || PA.want === PA.playing) return;
+  if (!force && performance.now() - PA.last < PLAY_GAP_MS) return;
+  const tr = D.tracks[PA.want], id = tr[2];
+  if (!id || String(id).startsWith("demo")) return;
+  PA.busy = true; PA.last = performance.now();
+  try {
+    const r = await (await fetch("/api/play", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ track_id: id, name: tr[0], scene: scenes[si]?.name }) })).json();
+    if (r.ok) { PA.playing = PA.want; $("playAlong").textContent = `♪ ${tr[0]}`; }
+    else { toast(r.error); setPlayAlong(false, true); }
+  } catch (e) { toast("Couldn't reach the board's server."); setPlayAlong(false, true); }
+  PA.busy = false;
+}
+function setPlayAlong(on, quiet = false) {
+  PA.on = on; PA.playing = null;
+  const b = $("playAlong"); b.classList.toggle("on", on); b.textContent = on ? "♪ Starting…" : "♪ Play along";
+  if (on) { toast("Playing each scene's song on your Spotify. These plays are kept out of your listening data."); playTick(true); }
+  else if (!quiet) fetch("/api/stop", { method: "POST" }).catch(() => {});
+}
+$("playAlong").onclick = () => setPlayAlong(!PA.on);
+setInterval(() => playTick(), 1000);
+
 // ---------------------------------------------------------------- the show
 let scenes = [], si = 0, stepI = 0, stepList = [], stepStart = 0, paused = false, hovering = false, pausedAt = 0;
 
@@ -672,6 +722,7 @@ $("full").onclick = () => document.fullscreenElement ? document.exitFullscreen()
     ? "<b>Demo:</b> a made-up listener. No plays found yet, so start the logger or add your Spotify history and reload."
     : "<b>Demo:</b> a made-up listener with made-up covers.";
   crunch();
+  $("playAlong").hidden = !!D.demo;
   await refreshCovers();
   setTimeout(refreshCovers, 3000);
   setInterval(refreshCovers, 60000);

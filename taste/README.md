@@ -51,6 +51,17 @@ in the background the first time, and are kept in `taste/data/covers/`
 is drawn instead. `python taste/taste.py covers` downloads them up front.
 History-only artists have no Spotify ID, so they show their top song's cover.
 
+**Play along** (top right, real data only): plays the song each scene is about
+on your Spotify, starting about 30% in (roughly the chorus), at most one new
+song every 12 seconds. Tap a cover while it's on to play that one. Needs Spotify
+Premium and Spotify open on a device; it uses the playback permission the
+logger already signed in with. Because the logger records everything Spotify
+plays, each song the board starts is written to the `board_playback` table in
+`data/listening.db`. The board leaves those plays out of its own numbers, and
+any later analysis should do the same (same song, overlapping a
+`board_playback` row). Check-ins are paused for 20 minutes after each song it
+starts. Switching it off pauses Spotify.
+
 The charts are still there: **Charts** button, or http://127.0.0.1:8790/stats.
 
 ## What's on the charts page
