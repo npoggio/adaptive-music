@@ -51,16 +51,17 @@ in the background the first time, and are kept in `taste/data/covers/`
 is drawn instead. `python taste/taste.py covers` downloads them up front.
 History-only artists have no Spotify ID, so they show their top song's cover.
 
-**Play along** (top right, real data only): plays the song each scene is about
-on your Spotify, starting about 30% in (roughly the chorus), at most one new
-song every 12 seconds. Tap a cover while it's on to play that one. Needs Spotify
-Premium and Spotify open on a device; it uses the playback permission the
-logger already signed in with. Because the logger records everything Spotify
-plays, each song the board starts is written to the `board_playback` table in
-`data/listening.db`. The board leaves those plays out of its own numbers, and
-any later analysis should do the same (same song, overlapping a
-`board_playback` row). Check-ins are paused for 20 minutes after each song it
-starts. Switching it off pauses Spotify.
+**Play along** (top right, real data only): plays a ~30-second preview of the
+song each scene is about right in the page, blending (crossfading) from one song
+into the next, at most one new song every 12 seconds. Tap a cover while it's on
+to hear that one; Pause also pauses the music. Previews come from Apple's free
+iTunes Search API, looked up by the board's server (`previews.py`) and cached in
+`taste/data/previews/`. Matching is strict (same artist, same title once extras
+like "(feat. ...)" are removed): no match means it stays quiet, never a wrong
+song. Spotify and your phone are not touched, so nothing lands in the logger.
+
+(An earlier version played songs on Spotify itself. Those plays are in the
+`board_playback` table, and `events.py` and the board leave them out.)
 
 The charts are still there: **Charts** button, or http://127.0.0.1:8790/stats.
 

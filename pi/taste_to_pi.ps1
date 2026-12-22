@@ -11,7 +11,7 @@ param([Parameter(Mandatory = $true)][string]$PiHost)
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path $PSScriptRoot -Parent)
 
-$files = @("taste\taste.py", "taste\covers.py", "taste\live.html", "taste\board.html", "taste\README.md",
+$files = @("taste\taste.py", "taste\covers.py", "taste\previews.py", "taste\live.html", "taste\board.html", "taste\README.md",
            "events.py", "workout_songs.py", "pi\taste_service.sh")
 $missing = @($files | Where-Object { -not (Test-Path $_) })
 if ($missing.Count) { Write-Host "Missing: $($missing -join ', ')"; exit 1 }

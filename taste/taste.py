@@ -43,6 +43,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 import covers
+import previews
 
 HERE = Path(__file__).resolve().parent          # .../adaptive-music/taste
 REPO = HERE.parent
@@ -287,129 +288,9 @@ def build_payload():
     return payload
 
 
-# ------------------------------------------------------------------ play along
-# The board can play the song each scene is about on your Spotify (Premium; uses
-# the user-modify-playback-state permission the logger already signed in with).
-# Every song it starts is written to board_playback in listening.db, so these
-# plays can be told apart from your own choices: the board leaves them out, and
-# later analysis must too. Check-ins are paused while it plays.
-
-BOARD_SCHEMA = """
-CREATE TABLE IF NOT EXISTS board_playback (
-    id              INTEGER PRIMARY KEY,
-    started_at_utc  TEXT NOT NULL,
-    stopped_at_utc  TEXT,            -- next song or "stop"; NULL = still playing (or the board died)
-    track_id        TEXT NOT NULL,
-    track_name      TEXT,
-    scene           TEXT,            -- which part of the show picked it
-    device_name     TEXT,
-    position_ms     INTEGER          -- where in the song it started
-);
-"""
-PAUSE_FILE = REPO / "data" / "checkin_pause_until.txt"   # the check-in scripts' own pause
-CHECKIN_PAUSE_S = 20 * 60
-
-
-class PlayAlong:
-    def __init__(self):
-        self.sp = None
-        self.lock = threading.Lock()
-
-    def _spotify(self):
-        if self.sp is None:
-            sys.path.insert(0, str(REPO))
-            from common import get_spotify   # needs spotipy + the logger's sign-in (.cache)
-            self.sp = get_spotify()
-        return self.sp
-
-    @staticmethod
-    def _db():
-        conn = sqlite3.connect(MUSIC_DB, timeout=30)
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.executescript(BOARD_SCHEMA)
-        return conn
-
-    @staticmethod
-    def _pause_checkins():
-        """Extend (never shorten) the check-in pause, so the board's songs don't get prompts."""
-        until = datetime.now(timezone.utc) + timedelta(seconds=CHECKIN_PAUSE_S)
-        try:
-            current = datetime.fromisoformat(PAUSE_FILE.read_text().strip())
-            if current > until:
-                return
-        except (OSError, ValueError):
-            pass
-        PAUSE_FILE.parent.mkdir(exist_ok=True)
-        PAUSE_FILE.write_text(until.isoformat())
-
-    def _device(self, sp):
-        devices = (sp.devices() or {}).get("devices") or []
-        active = [d for d in devices if d.get("is_active")]
-        if active:
-            return active[0]
-        phones = [d for d in devices if d.get("type") == "Smartphone"]
-        return (phones or devices or [None])[0]
-
-    def play(self, track_id, name=None, scene=None):
-        try:
-            import spotipy
-        except ImportError:
-            return {"ok": False, "error": "spotipy isn't installed here (pip install -r requirements.txt)."}
-        with self.lock:
-            try:
-                sp = self._spotify()
-                device = self._device(sp)
-                if device is None:
-                    return {"ok": False, "error": "No Spotify device found. Open Spotify on your phone, then try again."}
-                position = 45_000
-                conn = self._db()
-                row = conn.execute("SELECT duration_ms FROM snapshots WHERE track_id = ? AND duration_ms > 0 LIMIT 1",
-                                   (track_id,)).fetchone() if has_table(conn, "snapshots") else None
-                if row:
-                    position = int(row[0] * 0.3)   # about where the chorus usually is
-                sp.start_playback(device_id=device["id"], uris=[f"spotify:track:{track_id}"], position_ms=position)
-                now = utc_iso()
-                conn.execute("UPDATE board_playback SET stopped_at_utc = ? WHERE stopped_at_utc IS NULL", (now,))
-                conn.execute("INSERT INTO board_playback (started_at_utc, track_id, track_name, scene, device_name, position_ms) "
-                             "VALUES (?, ?, ?, ?, ?, ?)", (now, track_id, name, scene, device.get("name"), position))
-                conn.commit()
-                conn.close()
-                self._pause_checkins()
-                return {"ok": True, "device": device.get("name")}
-            except spotipy.SpotifyException as e:
-                return {"ok": False, "error": explain_spotify_error(e)}
-            except Exception as e:  # network down, no sign-in file, ...
-                return {"ok": False, "error": f"Couldn't reach Spotify: {e}"}
-
-    def stop(self):
-        with self.lock:
-            try:
-                conn = self._db()
-                conn.execute("UPDATE board_playback SET stopped_at_utc = ? WHERE stopped_at_utc IS NULL", (utc_iso(),))
-                conn.commit()
-                conn.close()
-                self._spotify().pause_playback()
-            except Exception:
-                pass  # already paused, or no device: nothing to stop
-            return {"ok": True}
-
-
-def utc_iso():
-    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
-
-
-def explain_spotify_error(e):
-    msg = str(getattr(e, "msg", e))
-    if e.http_status == 404:
-        return "Spotify has no active device. Open Spotify on your phone and play anything for a second, then try again."
-    if e.http_status == 403 and "premium" in msg.lower():
-        return "Spotify says this needs Premium."
-    if e.http_status in (401, 403):
-        return f"Spotify refused ({msg}). The sign-in may lack playback control: run check_auth.py again."
-    return f"Spotify error {e.http_status}: {msg}"
-
-
-play_along = PlayAlong()
+# Songs the board started on Spotify in an earlier version ("Play along" through
+# Spotify, 2026-12-22) are in the board_playback table; they stay left out above.
+# Play along now uses in-page previews (previews.py), which never touch Spotify.
 
 _cache = {"at": 0, "payload": None}
 
@@ -593,6 +474,21 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, json.dumps(body).encode(), "application/json")
         if path == "/api/now":
             return self._send(200, json.dumps(now_playing(self.demo_only)).encode(), "application/json")
+        if path == "/api/preview":
+            q = parse_qs(urlparse(self.path).query)
+            arg = lambda k: (q.get(k) or [""])[0][:200]
+            url = None if self.demo_only or not arg("name") else previews.preview(arg("id"), arg("name"), arg("artist"))
+            return self._send(200, json.dumps({"url": url}).encode(), "application/json")
+        if path.startswith("/previews/"):
+            f = previews.file_path(unquote(path[len("/previews/"):]))
+            if f:
+                body = f.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "audio/mp4")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "max-age=604800")
+                self.end_headers()
+                return self.wfile.write(body)
         if path.startswith("/covers/"):
             f = covers.file_path(unquote(path[len("/covers/"):]))
             if f:
@@ -620,24 +516,6 @@ class Handler(BaseHTTPRequestHandler):
                 payload = workout_payload(self.demo_only)
             return self._send(200, json.dumps(payload, separators=(",", ":"), default=str).encode(),
                               "application/json")
-        self._send(404, b"not found", "text/plain")
-
-    def do_POST(self):
-        if not self._allowed():
-            return
-        path = urlparse(self.path).path
-        try:
-            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
-        except ValueError:
-            body = {}
-        if self.demo_only:
-            return self._send(200, json.dumps({"ok": False, "error": "Play along only works with your real data."}).encode(),
-                              "application/json")
-        if path == "/api/play" and str(body.get("track_id") or "").isalnum():
-            result = play_along.play(body["track_id"], body.get("name"), body.get("scene"))
-            return self._send(200, json.dumps(result).encode(), "application/json")
-        if path == "/api/stop":
-            return self._send(200, json.dumps(play_along.stop()).encode(), "application/json")
         self._send(404, b"not found", "text/plain")
 
     def log_message(self, fmt, *args):

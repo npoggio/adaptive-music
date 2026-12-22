@@ -87,9 +87,10 @@
 <div id="caption"><div id="kicker"></div><div id="title"></div><div id="line"></div></div>
 <div id="nav"></div>
 <div id="demo"></div>
-<div id="top"><button id="playAlong" hidden title="Plays the song each scene is about on your Spotify">♪ Play along</button><button id="pause" title="Space">Pause</button><button id="full">Full screen</button><a href="/stats">Charts</a></div>
+<div id="top"><button id="playAlong" hidden title="Plays a preview of each scene's song, blended, in this page">♪ Play along</button><button id="pause" title="Space">Pause</button><button id="full">Full screen</button><a href="/stats">Charts</a></div>
 <div id="tip"></div>
 <div id="toast"></div>
+
 <div id="loading">Gathering your music…</div>
 
 <script>
@@ -586,38 +587,74 @@ function moveTip(ev) {
 function hideTip() { $("tip").style.display = "none"; hovering = false; }
 
 // ---------------------------------------------------------------- play along
-// When switched on, the song a scene is about plays on your Spotify (through the
-// Pi or laptop running this board). At most one new song every PLAY_GAP_MS, so
-// fast scenes don't hammer Spotify. The server marks these plays so they never
-// count as your own listening.
-const PLAY_GAP_MS = 12000;
-const PA = { on: false, want: null, playing: null, last: 0, busy: false };
+// When switched on, a ~30 s preview of the song each scene is about plays right
+// here in the page (from Apple's free previews, fetched by the board's server),
+// blending smoothly into the next. Spotify and your phone are not touched.
+// At most one new song every PLAY_GAP_MS; no exact match = quiet, never a wrong song.
+const PLAY_GAP_MS = 12000, FADE_S = 4;
+const PA = { on: false, want: null, playing: null, last: 0, busy: false, ctx: null, master: null, cur: null, buffers: new Map() };
 function wantSong(ti) {   // scenes call this with the song they are about (or null)
   PA.want = ti === undefined || ti === null || ti < 0 ? null : ti;
 }
 function toast(text) {
   const t = $("toast"); t.textContent = text; t.style.opacity = 1;
-  clearTimeout(toast.timer); toast.timer = setTimeout(() => { t.style.opacity = 0; }, 6000);
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => { t.style.opacity = 0; }, 5000);
 }
+async function loadPreview(ti) {
+  if (PA.buffers.has(ti)) return PA.buffers.get(ti);
+  const tr = D.tracks[ti];
+  const q = new URLSearchParams({ id: tr[2] || "", name: tr[0], artist: D.artists[tr[1]] });
+  const r = await (await fetch("/api/preview?" + q)).json();
+  let buf = null;
+  if (r.url) buf = await PA.ctx.decodeAudioData(await (await fetch(r.url)).arrayBuffer());
+  PA.buffers.set(ti, buf);
+  return buf;
+}
+function fadeOut(voice, now) {
+  if (!voice) return;
+  const g = voice.gain.gain;
+  g.cancelScheduledValues(now); g.setValueAtTime(g.value, now); g.linearRampToValueAtTime(0, now + FADE_S);
+  voice.src.stop(now + FADE_S + 0.1);
+}
+// Equal-power curves: the two songs together stay as loud as one while they blend.
+const CURVE_IN = new Float32Array(64).map((_, i) => Math.sin(i / 63 * Math.PI / 2));
 async function playTick(force = false) {
   if (!PA.on || PA.busy || PA.want === null || PA.want === PA.playing) return;
   if (!force && performance.now() - PA.last < PLAY_GAP_MS) return;
-  const tr = D.tracks[PA.want], id = tr[2];
-  if (!id || String(id).startsWith("demo")) return;
+  const ti = PA.want, tr = D.tracks[ti];
   PA.busy = true; PA.last = performance.now();
   try {
-    const r = await (await fetch("/api/play", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ track_id: id, name: tr[0], scene: scenes[si]?.name }) })).json();
-    if (r.ok) { PA.playing = PA.want; $("playAlong").textContent = `♪ ${tr[0]}`; }
-    else { toast(r.error); setPlayAlong(false, true); }
-  } catch (e) { toast("Couldn't reach the board's server."); setPlayAlong(false, true); }
-  PA.busy = false;
+    const buf = await loadPreview(ti);
+    if (!PA.on) return;
+    const now = PA.ctx.currentTime;
+    fadeOut(PA.cur, now);
+    PA.cur = null; PA.playing = ti;
+    if (!buf) { $("playAlong").textContent = "♪ (no preview)"; toast(`No preview for “${tr[0]}”, so it stays quiet.`); return; }
+    const src = PA.ctx.createBufferSource(), gain = PA.ctx.createGain();
+    src.buffer = buf; src.connect(gain).connect(PA.master);
+    gain.gain.setValueAtTime(0, now);
+    gain.gain.setValueCurveAtTime(CURVE_IN, now, FADE_S);
+    const end = now + buf.duration;
+    gain.gain.setValueAtTime(1, Math.max(now + FADE_S, end - FADE_S));   // fade out at the clip's end too
+    gain.gain.linearRampToValueAtTime(0, end);
+    src.start(now);
+    PA.cur = { src, gain };
+    $("playAlong").textContent = `♪ ${tr[0]}`;
+  } catch (e) { toast("Couldn't load the preview."); }
+  finally { PA.busy = false; }
 }
-function setPlayAlong(on, quiet = false) {
+function setPlayAlong(on) {
   PA.on = on; PA.playing = null;
   const b = $("playAlong"); b.classList.toggle("on", on); b.textContent = on ? "♪ Starting…" : "♪ Play along";
-  if (on) { toast("Playing each scene's song on your Spotify. These plays are kept out of your listening data."); playTick(true); }
-  else if (!quiet) fetch("/api/stop", { method: "POST" }).catch(() => {});
+  if (on) {
+    if (!PA.ctx) {   // created on the tap itself: browsers only allow sound after one
+      PA.ctx = new (window.AudioContext || window.webkitAudioContext)();
+      PA.master = PA.ctx.createGain(); PA.master.connect(PA.ctx.destination);
+    }
+    PA.ctx.resume();
+    toast("Playing 30-second previews of each scene's song, right here. Spotify isn't touched.");
+    playTick(true);
+  } else if (PA.ctx) { fadeOut(PA.cur, PA.ctx.currentTime); PA.cur = null; }
 }
 $("playAlong").onclick = () => setPlayAlong(!PA.on);
 setInterval(() => playTick(), 1000);
@@ -712,7 +749,10 @@ addEventListener("keydown", e => {
   else if (e.key === "ArrowLeft") go(si - 1);
   else if (e.key === " ") { e.preventDefault(); togglePause(); }
 });
-function togglePause() { paused = !paused; $("pause").textContent = paused ? "Play" : "Pause"; }
+function togglePause() {
+  paused = !paused; $("pause").textContent = paused ? "Play" : "Pause";
+  if (PA.ctx && PA.on) paused ? PA.ctx.suspend() : PA.ctx.resume();
+}
 $("pause").onclick = togglePause;
 $("full").onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
 
