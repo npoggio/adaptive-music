@@ -16,10 +16,10 @@ Where the plays come from (all read only; this script never writes to them):
 
   1. The logger: data/listening.db, table `snapshots`. Plays are derived in
      memory with events.derive(), the same logic events.py uses.
-  2. Spotify's Extended Streaming History. Either import it once with
-     `python pairs.py --history FOLDER` (table `history_plays`), or drop the
-     Streaming_History_Audio_*.json files (or the zip Spotify sends) into
-     taste/inbox/. Both work; duplicates are removed.
+  2. Spotify's own history: drop the zip Spotify sends into taste/inbox/. Both
+     the extended history and the smaller "Account data" package work, also
+     together (see ../history.py). Extended history imported with
+     `python pairs.py --history FOLDER` (table `history_plays`) is used too.
   3. Check-ins: table `checkins` (mood clock).
 
 Where history and the logger both saw a play (same song, start within 3
@@ -36,7 +36,6 @@ import sqlite3
 import sys
 import threading
 import webbrowser
-import zipfile
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -47,6 +46,9 @@ import previews
 
 HERE = Path(__file__).resolve().parent          # .../adaptive-music/taste
 REPO = HERE.parent
+sys.path.insert(0, str(REPO))
+import history as spotify_history  # noqa: E402  (../history.py)
+
 INBOX = HERE / "inbox"
 MUSIC_DB = REPO / "data" / "listening.db"
 
@@ -144,63 +146,15 @@ def logger_plays(conn):
     return plays
 
 
-def history_rows_from_json(entries):
-    for e in entries:
-        uri = e.get("spotify_track_uri") or ""
-        if not uri.startswith("spotify:track:"):
-            continue  # podcasts, audiobooks
-        yield {
-            "ended_at_utc": e["ts"].replace("Z", "+00:00"), "ms_played": e.get("ms_played"),
-            "track_id": uri.split(":")[-1], "track_name": e.get("master_metadata_track_name"),
-            "artists": e.get("master_metadata_album_artist_name"),
-            "reason_start": e.get("reason_start"), "reason_end": e.get("reason_end"),
-            "skipped": e.get("skipped"),
-        }
-
-
-def inbox_history():
-    """Streaming_History_Audio_*.json files (loose or zipped) from taste/inbox/."""
-    rows = []
-    if not INBOX.is_dir():
-        return rows
-    for path in sorted(INBOX.rglob("*")):
-        if path.suffix.lower() == ".json" and path.name.startswith("Streaming_History_Audio"):
-            rows += history_rows_from_json(json.loads(path.read_text(encoding="utf-8")))
-        elif path.suffix.lower() == ".zip":
-            with zipfile.ZipFile(path) as z:
-                for name in z.namelist():
-                    if Path(name).name.startswith("Streaming_History_Audio") and name.endswith(".json"):
-                        rows += history_rows_from_json(json.loads(z.read(name).decode("utf-8")))
-    return rows
-
-
 def history_plays(conn):
-    """Extended-history plays, minus the ones the board started (see not_board)."""
+    """Plays from Spotify's downloaded history, minus the ones the board started (see not_board)."""
     return not_board(_history_plays(conn), board_intervals(conn))
 
 
 def _history_plays(conn):
-    rows = []
-    if conn is not None and has_table(conn, "history_plays"):
-        rows = [dict(r) for r in conn.execute("SELECT * FROM history_plays")]
-    rows += inbox_history()
-    seen, plays = set(), []
-    for r in rows:
-        key = (r["ended_at_utc"], r["track_id"])
-        if key in seen:
-            continue
-        seen.add(key)
-        end = datetime.fromisoformat(r["ended_at_utc"])
-        ms = r["ms_played"] or 0
-        reason = r.get("reason_start")
-        plays.append({
-            "start": end - timedelta(milliseconds=ms), "ms": ms, "track_id": r["track_id"],
-            "name": r["track_name"], "artist": first_artist(r["artists"]), "history": True,
-            # fwdbtn = you pressed next. Spotify's own 'skipped' flag is often empty.
-            "skipped": bool(r.get("skipped")) or r.get("reason_end") == "fwdbtn",
-            "chosen": None if reason is None else reason not in ("trackdone", "appload"),
-        })
-    return plays
+    return [dict(p, artist=first_artist(p["artists"]), history=True,
+                 chosen=None if p["reason_start"] is None else p["reason_start"] not in ("trackdone", "appload"))
+            for p in spotify_history.load(conn, INBOX)]
 
 
 def board_intervals(conn):
@@ -223,9 +177,13 @@ def not_board(plays, board):
 
 
 def merge(history, logged):
-    """History wins where both saw the same play; the logger fills the rest."""
+    """Each play once. Extended history wins over the logger; the logger wins over the
+    account data, which only knows end times to the minute."""
+    history = spotify_history.without_logged(history, logged)
     by_track = {}
     for h in history:
+        if h["source"] == "account":
+            continue
         by_track.setdefault(h["track_id"], []).append(h["start"].timestamp())
     kept = [p for p in logged
             if not any(abs(t - p["start"].timestamp()) < SAME_PLAY_S for t in by_track.get(p["track_id"], ()))]
@@ -547,7 +505,7 @@ def print_status():
     s = p["status"]
     print(f"Database: {MUSIC_DB} ({'found' if s['db_found'] else 'not found'})")
     print(f"Plays from the logger: {s['logged']}")
-    print(f"Plays from Spotify's extended history: {s['history']}  (inbox: {s['inbox_path']})")
+    print(f"Plays from Spotify's history files: {s['history']}  (inbox: {s['inbox_path']})")
     print(f"Plays on the board after removing duplicates: {s['plays']}")
     if p["plays"]:
         first = datetime.fromtimestamp(p["plays"][0][0]).strftime("%Y-%m-%d")

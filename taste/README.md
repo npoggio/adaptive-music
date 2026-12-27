@@ -87,9 +87,11 @@ Everything is read only; the board never writes to `data/listening.db`.
 
 1. **Logger** (`snapshots` table): plays are derived in memory with the same
    logic as `events.py`.
-2. **Spotify Extended Streaming History**: drop the zip (or the
-   `Streaming_History_Audio_*.json` files) into `taste/inbox/`, or import it
-   with `python pairs.py --history FOLDER`. Both work together.
+2. **Spotify's downloaded history**: drop the zip into `taste/inbox/`. The
+   extended history and the smaller "Account data" package both work, also
+   together. The account data covers one year, has no skip information (plays
+   under 30 seconds are shown as skips) and lacks song IDs, so songs that are not
+   in your logs, playlists or library have no Spotify link or cover.
 3. **Check-ins** (`checkins` table, answered only).
 
 Where history and the logger saw the same play (same song, starts within 3

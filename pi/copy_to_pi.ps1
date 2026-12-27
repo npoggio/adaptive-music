@@ -53,7 +53,7 @@ if ($LaptopOn) {
 if (-not $PiHost) { Write-Host "Add: -PiHost nico@adaptive-pi.local"; exit 1 }
 
 $code = @("common.py", "logger.py", "events.py", "checkin.py", "phone_checkin.py", "wanted.py",
-          "boost.py", "pairs.py", "context.py", "heart_import.py", "check_auth.py",
+          "boost.py", "pairs.py", "history.py", "context.py", "heart_import.py", "check_auth.py",
           "requirements.txt", "README.md", "CLAUDE.md", "docs\checkin.html",
           "pi\setup.sh", "pi\receive.sh", "pi\snapshot.sh")
 $missing = @($code + ".env" + ".cache" | Where-Object { -not (Test-Path $_) })

@@ -26,7 +26,7 @@ python check_auth.py        # opens the browser once to sign in to Spotify
 | Rebuild events and see today's summary | `python events.py` |
 | Evening review right now (normally 21:30) | `python phone_checkin.py --review` |
 | Song pairs ("after X you play Y") | `python pairs.py` |
-| ...including Spotify's Extended Streaming History | `python pairs.py --history path\to\unzipped\folder` |
+| Use Spotify's downloaded history (extended or account data) | put its zip in `taste\inbox\`, then `python history.py` to check |
 
 ## Raspberry Pi (always on) + phone check-ins
 
@@ -118,7 +118,8 @@ if that isn't conclusive the tag is kept without a song.
 - `docs/checkin.html` the phone check-in page, served by `phone_checkin.py`.
   Windows needs inbound port 8770 allowed once (admin PowerShell):
   `New-NetFirewallRule -DisplayName "Adaptive Music check-in" -Direction Inbound -Protocol TCP -LocalPort 8770 -Action Allow -Profile Private`
-- `pairs.py` finds songs that tend to follow each other (`history_plays` table for Spotify's history export).
+- `pairs.py` finds songs that tend to follow each other (your logs plus Spotify's history).
+- `history.py` reads the history you download from Spotify, for `pairs.py`, `boost.py` and the taste board.
 - `pi/` Pi setup (`setup.sh`) and the copy script (`copy_to_pi.ps1`).
 - `heart_import.py` imports Apple Watch heart rate, resting HR and HRV (`health_samples` table). `heart_autostart.ps1` runs it at logon.
 - `common.py` shared helpers. `check_auth.py` sign-in test.

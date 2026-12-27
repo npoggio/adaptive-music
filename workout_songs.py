@@ -290,7 +290,8 @@ def song_plays(conn):
     sys.path.insert(0, str(ROOT / "taste"))
     import taste  # the taste board's play readers (logger via events.derive + history)
     logged = taste.logger_plays(conn)
-    history = taste.history_plays(conn)
+    # The account data only knows end times to the minute: too coarse to line up with heart rate.
+    history = [h for h in taste.history_plays(conn) if h["source"] != "account"]
     plays = [dict(p, exact=True) for p in logged]
     starts = {}
     for p in logged:
