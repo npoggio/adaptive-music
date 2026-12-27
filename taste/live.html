@@ -572,7 +572,7 @@ function showTip(sp, ev) {
   if (sp.kind === "t") {
     const tr = D.tracks[sp.ix], s = tStat[sp.ix];
     html = `<b>${esc(tr[0])}</b><br>${esc(D.artists[tr[1]])}<br><span class="m">${fmtN(s.plays)} plays · ${hrs(s.secs)}` +
-      (s.first < Infinity ? `<br>First heard ${dstr(s.first)}` : "") + (String(tr[2]).startsWith("demo") ? "" : "<br>Click to open in Spotify") + "</span>";
+      (s.first < Infinity ? `<br>First heard ${dstr(s.first)}` : "") + (!tr[2] || String(tr[2]).startsWith("demo") ? "" : "<br>Click to open in Spotify") + "</span>";
   } else {
     const s = aStat[sp.ix];
     html = `<b>${esc(D.artists[sp.ix])}</b><br><span class="m">${fmtN(s.plays)} plays · ${hrs(s.secs)}</span>`;

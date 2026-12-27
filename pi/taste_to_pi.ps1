@@ -2,8 +2,9 @@
 # Run on the laptop, from the project folder:
 #   powershell -ExecutionPolicy Bypass -File pi\taste_to_pi.ps1 -PiHost npoggio02@nicos-pi.local
 #
-# Copies only the board's files (taste\, events.py, workout_songs.py) and starts
-# it as a service on the Pi. The Pi's data and settings are not touched, apart
+# Copies only the board's files (taste\, events.py, history.py, workout_songs.py)
+# and the Spotify history in taste\inbox\, and starts it as a service on the Pi.
+# The Pi's data and settings are not touched, apart
 # from adding TASTE_KEY to its .env. Run it again after changing the board.
 # It asks for the Pi password twice (copy, start).
 param([Parameter(Mandatory = $true)][string]$PiHost)
@@ -12,9 +13,12 @@ $ErrorActionPreference = "Stop"
 Set-Location (Split-Path $PSScriptRoot -Parent)
 
 $files = @("taste\taste.py", "taste\covers.py", "taste\previews.py", "taste\live.html", "taste\board.html", "taste\README.md",
-           "events.py", "workout_songs.py", "pi\taste_service.sh")
+           "events.py", "history.py", "workout_songs.py", "pi\taste_service.sh")
 $missing = @($files | Where-Object { -not (Test-Path $_) })
 if ($missing.Count) { Write-Host "Missing: $($missing -join ', ')"; exit 1 }
+
+$files += @(Get-ChildItem "taste\inbox" -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.Extension -in ".zip", ".json" } | ForEach-Object { "taste\inbox\$($_.Name)" })
 
 $bundle = Join-Path $env:TEMP "adaptive-music-taste.tgz"
 & "$env:SystemRoot\System32\tar.exe" -czf $bundle @($files | ForEach-Object { $_ -replace '\\', '/' })

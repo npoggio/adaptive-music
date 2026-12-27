@@ -1,9 +1,10 @@
 """Find song pairs: "after X, you usually play Y".
 
   python pairs.py                      from your own logs (events table)
-  python pairs.py --history FOLDER     also import Spotify's Extended Streaming
-                                       History (the Streaming_History_Audio_*.json
-                                       files) and use all those years of plays
+                                       and Spotify's history in taste/inbox/
+                                       (see history.py)
+  python pairs.py --history FOLDER     copy an extended history from another
+                                       folder into the database first
   python pairs.py --min-count 2        show rarer pairs too
 
 A pair counts when Y starts within a few minutes of X ending, in the same
@@ -14,9 +15,9 @@ happens in album order says less about you than one you chose yourself.
 import argparse
 import json
 from collections import Counter
-from datetime import datetime, timedelta
-from pathlib import Path
+from datetime import timedelta
 
+import history
 from common import connect_db, parse_utc
 
 SESSION_GAP = timedelta(minutes=10)   # longer silence = new session
@@ -78,40 +79,32 @@ def plays_from_events(conn):
 
 def import_history(conn, folder):
     conn.executescript(HISTORY_SCHEMA)
-    files = sorted(Path(folder).glob("Streaming_History_Audio_*.json"))
-    if not files:
+    docs = history.read_folder(folder)
+    rows = list(history.extended_rows(docs))
+    if not rows:
+        if any(name.startswith(history.ACCOUNT) for _, name, _ in docs):
+            raise SystemExit("This is Spotify's account data, not the extended history. "
+                             f"Put its zip in {history.INBOX} instead; it is read from there.")
         raise SystemExit(f"No Streaming_History_Audio_*.json files in {folder}")
-    added = 0
-    for f in files:
-        for e in json.loads(f.read_text(encoding="utf-8")):
-            uri = e.get("spotify_track_uri") or ""
-            if not uri.startswith("spotify:track:"):
-                continue  # podcasts, audiobooks
-            cur = conn.execute(
-                "INSERT OR IGNORE INTO history_plays VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                (e["ts"].replace("Z", "+00:00"), e.get("ms_played"), uri.split(":")[-1],
-                 e.get("master_metadata_track_name"), e.get("master_metadata_album_artist_name"),
-                 e.get("master_metadata_album_album_name"), e.get("reason_start"),
-                 e.get("reason_end"), int(bool(e.get("shuffle"))),
-                 int(bool(e.get("skipped"))), e.get("platform")))
-            added += cur.rowcount
+    added = sum(conn.execute(
+        "INSERT OR IGNORE INTO history_plays VALUES (:ended_at_utc, :ms_played, :track_id,"
+        " :track_name, :artists, :album_name, :reason_start, :reason_end, :shuffle, :skipped,"
+        " :platform)", r).rowcount for r in rows)
     conn.commit()
-    print(f"Imported {added} new plays from {len(files)} history files.")
+    print(f"Imported {added} new plays.")
 
 
 def plays_from_history(conn):
-    conn.executescript(HISTORY_SCHEMA)
+    """Downloaded history: the history_plays table plus what is in taste/inbox/."""
     plays = []
-    for r in conn.execute("SELECT * FROM history_plays ORDER BY ended_at_utc"):
-        end = datetime.fromisoformat(r["ended_at_utc"])
-        ms = r["ms_played"] or 0
+    for p in history.load(conn):
         # reason_start tells us whether you picked it ("clickrow", "playbtn", ...)
         # or it simply came next ("trackdone").
-        reason = r["reason_start"]
-        chosen = None if reason is None else reason != "trackdone"
-        plays.append({"start": end - timedelta(milliseconds=ms), "end": end, "ms": ms,
-                      "track_id": r["track_id"], "name": r["track_name"],
-                      "artists": r["artists"], "chosen": chosen})
+        reason = p["reason_start"]
+        p["chosen"] = None if reason is None else reason != "trackdone"
+        # No id known (account data): the names identify the song.
+        p["track_id"] = p["track_id"] or "name:{}|{}".format(*history.song_key(p["artists"], p["name"]))
+        plays.append(p)
     return plays
 
 
@@ -177,13 +170,13 @@ def main():
     plays = plays_from_events(conn)
     if args.history:
         import_history(conn, args.history)
-    history = plays_from_history(conn)
-    print(f"Using {len(plays)} logged plays and {len(history)} history plays.\n")
+    past = plays_from_history(conn)
     # History and live logs overlap in time only from now on; analyse them together.
     cutoff = min((p["start"] for p in plays), default=None)
     if cutoff:
-        history = [h for h in history if h["start"] < cutoff]  # avoid double counting
-    show(find_pairs(history + plays), args.min_count, args.limit)
+        past = [h for h in past if h["start"] < cutoff]  # avoid double counting
+    print(f"Using {len(plays)} logged plays and {len(past)} earlier plays from Spotify's history.\n")
+    show(find_pairs(past + plays), args.min_count, args.limit)
 
 
 if __name__ == "__main__":
